@@ -12,6 +12,7 @@ struct IncomesScreen: View {
         let e = store.engine
         Page("Entradas") {
             Lead("O que está ligado conta no plano de \(e.next.name). Mudou o salário ou o emprego? Toque na entrada.")
+            Button("Recebi") { openSheet(.recebi) }.buttonStyle(.big()).padding(.horizontal, 20).padding(.top, 20)
             ForEach(store.data.incomes) { i in
                 if let now = e.drift(of: i) { drift(i, now) }
             }

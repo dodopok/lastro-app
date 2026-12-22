@@ -388,6 +388,52 @@ export function understand(d, e) {
   return compact(t);
 }
 
+/** O que a pessoa anotou em "Recebi". Fica assim até o banco mostrar. */
+const BY_HAND = "ANOTADO À MÃO";
+export const isByHand = (t) => t.source === "aviso" && t.raw === BY_HAND;
+
+/** O que foi anotado em "Recebi" e agora chegou pelo banco. O valor digitado pode ser aproximado, então vale a entrada. */
+function handTwin(d, e, taken) {
+  if (!(e.amount > 0) || e.cardId) return -1;
+  let best = null;
+  d.transactions.forEach((t, i) => {
+    // Fim de semana com feriado empurra a data do banco em até 4 dias.
+    const gap = Math.abs(daysUntil(t.day, e.day));
+    if (!isByHand(t) || taken.has(t.id) || gap > 4 || !(t.amount === e.amount || sameIncome(d, t, e))) return;
+    const rank = (t.amount === e.amount ? 0 : 100) + gap;
+    if (!best || rank < best.rank) best = { i, rank };
+  });
+  return best ? best.i : -1;
+}
+
+function sameIncome(d, t, e) {
+  const i = d.incomes.find((x) => x.id === t.incomeId);
+  if (!i || !matches(e.raw, i.matchers)) return false;
+  // Quem paga pode ser o mesmo em duas entradas.
+  const known = expectedIncome(d, e, e.amount);
+  if (known) return known.id === i.id && (!i.variable || near(e.amount, t.amount, 15));
+  return e.amount * 100 >= t.amount * 40 && e.amount * 100 <= t.amount * 160;
+}
+
+/** O que já está anotado e pode ser este mesmo recebimento. Com `same`, anotar de novo seria em dobro. */
+export function noted(d, { incomeId, amount, day }) {
+  const list = d.transactions.filter((t) => !isOut(t) && !t.cardId && !t.refundPairId && !t.ignored && Math.abs(daysUntil(t.day, day)) <= 4);
+  const same = list.find((t) => t.amount === amount && (!t.incomeId || !incomeId || t.incomeId === incomeId));
+  if (same) return { t: same, same: true };
+  const other = incomeId && list.find((t) => t.incomeId === incomeId);
+  return other ? { t: other, same: false } : null;
+}
+
+/** Anota um dinheiro que caiu na conta antes de o banco mostrar. Conta no saldo e espera o banco confirmar. */
+export function receive(d, { amount, incomeId, name, day, at = new Date() }) {
+  if (!(amount > 0) || noted(d, { incomeId, amount, day })?.same) return null;
+  const i = d.incomes.find((x) => x.id === incomeId);
+  const t = compact({ id: newId(), day, amount, title: i?.name ?? (name || "Recebimento"), raw: BY_HAND, category: "renda", source: "aviso", incomeId: i?.id, ignored: false, edited: true, createdAt: stamp(at) });
+  d.transactions.push(t);
+  d.transactions.sort(newestFirst);
+  return t;
+}
+
 /** O mesmo gasto que já está aqui por outro caminho. */
 function twin(d, e, taken) {
   let best = null;
@@ -458,7 +504,7 @@ export function ingest(d, entries) {
       if (known.has(e.providerId)) continue;
       known.add(e.providerId);
     }
-    const i = twin(d, e, taken);
+    const hand = handTwin(d, e, taken), i = hand >= 0 ? hand : twin(d, e, taken);
     if (i >= 0) {
       const t = d.transactions[i];
       taken.add(t.id);
@@ -483,6 +529,7 @@ export function ingest(d, entries) {
 
 /** O banco manda no valor, no dia e na origem. A pessoa manda no resto. */
 function confirm(t, e) {
+  if (isByHand(t)) Object.assign(t, { amount: e.amount, raw: e.raw });
   for (const k of ["providerId", "accountId", "cardId", "installment", "installments"]) if (e[k] != null) t[k] = e[k];
   t.day = e.day;
   t.source = e.source;
@@ -834,7 +881,7 @@ export class Engine {
   get unclaimed() {
     const by = new Map(), known = [...this.data.settings.ownMatchers, ...(this.data.partner?.matchers ?? []), "REND PAGO APLIC", "RENDIMENTOS", "COFRINHO"];
     for (const t of this.data.transactions) {
-      if (isOut(t) || t.cardId || t.incomeId || t.refundPairId || t.ignored || !["renda", "proprias"].includes(t.category) || matches(t.raw, known)) continue;
+      if (isOut(t) || t.cardId || t.incomeId || t.refundPairId || t.ignored || isByHand(t) || !["renda", "proprias"].includes(t.category) || matches(t.raw, known)) continue;
       const k = key(cleanName(t.raw));
       if (k.length >= 3 && !known.some((m) => key(m).includes(k))) by.set(k, [...(by.get(k) ?? []), t]);
     }
@@ -869,6 +916,12 @@ export class Engine {
     return c.start;
   }
 
+  /** O próximo recebimento desta entrada, ou o que acabou de vencer e ainda não caiu. */
+  due(i) {
+    const gap = (c) => Math.abs(daysUntil(this.payday(i, c), this.today));
+    const c = [this.current, this.next].filter((x) => isActive(i, x.key) && this.receivedFrom(i, x) === 0).reduce((a, x) => (!a || gap(x) < gap(a) ? x : a), null) ?? this.next;
+    return { cycle: c, amount: this.incomeAmount(i, c), gap: gap(c) };
+  }
   receivedFrom(i, c) { return sum(this.transactions(c).filter((t) => t.incomeId === i.id && !t.ignored), (t) => t.amount); }
   received(c) { return sum(this.transactions(c).filter((t) => t.incomeId && t.category === "renda" && counts(t)), (t) => t.amount); }
 
@@ -1344,7 +1397,8 @@ export function mergeData(base, mine, theirs) {
   const right = d.transactions.filter((t) => !old.has(t.id) && fromTheirs.has(t.id) && !fromMine.has(t.id));
   for (const a of left) {
     const b = right.find((x) => !gone.has(x.id) && (a.providerId && a.providerId === x.providerId
-      || a.amount === x.amount && !(a.providerId && x.providerId) && twin({ transactions: [weaker(a, x)] }, stronger(a, x), new Set()) === 0));
+      || !(a.providerId && x.providerId) && (handTwin({ ...d, transactions: [weaker(a, x)] }, stronger(a, x), new Set()) === 0
+        || a.amount === x.amount && twin({ transactions: [weaker(a, x)] }, stronger(a, x), new Set()) === 0)));
     if (!b) continue;
     const keep = a.edited && !b.edited ? a : b.edited && !a.edited ? b : stronger(a, b), drop = keep === a ? b : a, bank = stronger(a, b);
     if (bank !== keep) confirm(keep, bank);
@@ -1358,5 +1412,6 @@ export function mergeData(base, mine, theirs) {
 }
 
 const RANK = { banco: 3, arquivo: 2, aviso: 1, manual: 0 };
-const stronger = (a, b) => (RANK[b.source] > RANK[a.source] ? b : a);
+const rank = (t) => (isByHand(t) ? 0.5 : RANK[t.source]);
+const stronger = (a, b) => (rank(b) > rank(a) ? b : a);
 const weaker = (a, b) => (stronger(a, b) === a ? b : a);

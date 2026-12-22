@@ -67,6 +67,7 @@ import Testing
             add("paga com \(c.key)", e.bills(in: c).map { "\($0.id):\(e.payer(of: $0, in: c)?.id ?? "-")" }.joined(separator: ","))
         }
         add("sem dono", e.unclaimed.map { "\($0.pattern) \($0.list.count) \($0.total.cents)" }.joined(separator: ","))
+        add("cai", d.incomes.map { i in let x = e.due(i); return "\(i.id):\(x.cycle.key):\(x.amount.cents):\(x.gap)" }.joined(separator: ","))
         add("mudou", d.incomes.map { "\(e.drift(of: $0)?.cents ?? 0)" }.joined(separator: ","))
         for a in e.alerts { add("alerta", "\(a.id) | \(a.title) | \(a.body)") }
         for a in e.advice { add("conselho", "\(a.title) | \(a.body) | \(a.impact.cents)") }

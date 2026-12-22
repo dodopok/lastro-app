@@ -40,9 +40,9 @@ struct TransactionSheet: View {
                 .padding(.top, 6)
             }
             Button("Pronto") { dismiss() }.buttonStyle(.big())
-            if t.source == .manual {
+            if t.source == .manual || t.isByHand {
                 Button("Apagar") {
-                    store.change("Gasto apagado") { $0.transactions.removeAll { $0.id == t.id } }
+                    store.change(t.isOut ? "Gasto apagado" : "Recebimento apagado") { $0.transactions.removeAll { $0.id == t.id } }
                     dismiss()
                 }
                 .buttonStyle(.big(.danger, height: 48))
@@ -67,6 +67,7 @@ struct TransactionSheet: View {
     private func origin(_ t: Tx) -> String {
         let from = switch t.source {
         case .banco: "Lido no banco"
+        case .aviso where t.isByHand: "Você anotou, espera o banco confirmar"
         case .aviso: "Chegou por aviso, espera o banco confirmar"
         case .manual: "Você anotou"
         case .arquivo: "Veio de um arquivo"
@@ -499,6 +500,84 @@ struct PartnerSheet: View {
             name = p.name
             matcher = p.matchers.joined(separator: ", ")
         }
+    }
+}
+
+// MARK: - Recebi
+
+/// Dinheiro que já caiu na conta e o Meu Pluggy ainda não mostrou.
+struct ReceivedSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var id: String?
+    @State private var amount = Money.zero
+    @State private var name = ""
+    @State private var yesterday = false
+    @State private var loaded = false
+
+    private var day: Day { yesterday ? store.today.adding(days: -1) : store.today }
+    private var income: Income? { store.data.incomes.first { $0.id == id } }
+    private var title: String { name.trimmingCharacters(in: .whitespaces) }
+
+    /// Primeiro o que tem valor certo e cai mais perto de hoje.
+    private var list: [Income] {
+        let e = store.engine
+        return store.data.incomes.filter { $0.enabled && ($0.isActive(e.current.key) || $0.isActive(e.next.key)) }
+            .map { ($0, e.due($0)) }
+            .sorted { a, b in (a.0.varies ? 1 : 0, a.1.gap, -a.1.amount.cents) < (b.0.varies ? 1 : 0, b.1.gap, -b.1.amount.cents) }.map(\.0)
+    }
+
+    var body: some View {
+        let found = amount.cents > 0 ? store.data.noted(incomeId: id, amount: amount, day: day) : nil
+        SheetBody("Recebi", sub: "Anote o que já caiu na conta. Quando o banco mostrar, eu junto os dois.") {
+            FormLabel("De onde veio")
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(list) { i in Chip(title: i.name, on: i.id == id) { pick(i) } }
+                    Chip(title: "Outro", on: id == nil) { pick(nil) }
+                }
+            }
+            .scrollIndicators(.hidden)
+            if income == nil { Field(label: "O que é", text: $name, prompt: "Venda, serviço, reembolso") }
+            Text(BRL.format(amount)).font(.display(52)).tracking(-2).monospacedDigit().foregroundStyle(amount.cents == 0 ? Tone.field : Tone.ink)
+                .contentTransition(.numericText(value: Double(amount.cents))).lineLimit(1).minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity)
+            Keypad(value: $amount)
+            Text(income == nil ? "Ponha o valor exato, com centavos. É por ele que eu reconheço quando o banco mostrar." : "Se souber o valor exato, melhor. Se não, o banco corrige depois.")
+                .font(.body(14)).foregroundStyle(Tone.soft)
+            Flow {
+                Chip(title: "Hoje", on: !yesterday) { yesterday = false }
+                Chip(title: "Ontem", on: yesterday) { yesterday = true }
+            }
+            if let found { Tip(note(found)) }
+            Button(found?.same == false ? "Anotar mais um" : "Anotar") { save() }
+                .buttonStyle(.big())
+                .disabled(amount.cents == 0 || found?.same == true)
+        }
+        .presentationDetents([.large])
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            pick(list.first)
+        }
+    }
+
+    private func note(_ n: AppData.Noted) -> String {
+        let t = n.transaction, what = "\(t.title), \(BRL.format(t.amount)) em \(t.day.long)."
+        return n.same ? "Já está anotado: \(what)" : "Já tem um recebimento perto deste dia: \(what) Só anote se for outro depósito."
+    }
+
+    private func pick(_ i: Income?) {
+        id = i?.id
+        amount = i.map { store.engine.due($0).amount } ?? .zero
+    }
+
+    private func save() {
+        let value = amount, from = id, called = title, when = day
+        store.change("\(income?.name ?? (called.isEmpty ? "Recebimento" : called)): \(BRL.format(value))") {
+            $0.receive(value, incomeId: from, name: called, day: when, at: Date())
+        }
+        dismiss()
     }
 }
 

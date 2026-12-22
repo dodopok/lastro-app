@@ -48,7 +48,7 @@ batem. Mudou uma conta num lado, mude no outro.
 - **Na hora:** uma automação do Atalhos (iOS 27, gatilho Notificação) manda o aviso do banco para a ação "Anotar aviso do banco".
   Compras por aproximação usam o gatilho Carteira e a ação "Anotar compra da Carteira".
 - **Todo dia:** o Meu Pluggy confirma os avisos e completa o que faltou, sem repetir.
-- **À mão:** extrato em OFX ou CSV, e gasto em dinheiro.
+- **À mão:** extrato em OFX ou CSV, gasto em dinheiro, e "Recebi" para o salário que caiu antes de o banco mostrar.
 
 ## Avisos
 

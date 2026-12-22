@@ -9,7 +9,7 @@ const Plain = ({ title, sub, value, alert }) => html`<div class="row"><${Lines} 
 export function Incomes() {
   const { next, unclaimed } = S.engine;
   return html`<${Page} title="Entradas" lead=${`O que está ligado conta no plano de ${next.name}. Mudou o salário ou o emprego? Toque na entrada.`}><div class="grid">
-    <${Block} top="20">${S.data.incomes.map((i) => html`<${Drift} key=${i.id} i=${i} />`)}<${IncomeList} cycle=${next} /><//>
+    <${Block} top="20"><button class="big" style=${{ marginBottom: "16px" }} onClick=${() => openSheet("recebi")}>Recebi</button>${S.data.incomes.map((i) => html`<${Drift} key=${i.id} i=${i} />`)}<${IncomeList} cycle=${next} /><//>
     <${Block} title="O que o banco mostrou" note="Últimos recebimentos de cada uma.">${S.data.incomes.map((i) => {
       const got = S.data.transactions.filter((t) => t.incomeId === i.id && !t.ignored).slice(0, 3).reverse().map((t) => brl0(t.amount));
       return html`<${Plain} key=${i.id} title=${i.name} sub=${got.join(", ") || "Ainda não apareceu"} />`;

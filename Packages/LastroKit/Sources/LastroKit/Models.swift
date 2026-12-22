@@ -158,6 +158,9 @@ public struct Transaction: Identifiable, Hashable, Codable, Sendable {
     }
 
     public var isOut: Bool { amount.cents < 0 }
+    /// O texto do que foi anotado em "Recebi". Fica assim até o banco mostrar.
+    static let byHand = "ANOTADO À MÃO"
+    public var isByHand: Bool { source == .aviso && raw == Self.byHand }
     public var spent: Money { -amount }
     /// Entra nas somas de gasto e de renda.
     public var counts: Bool { !ignored && refundPairId == nil && !category.isNeutral }

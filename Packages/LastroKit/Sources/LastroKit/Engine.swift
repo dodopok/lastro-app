@@ -233,7 +233,7 @@ public struct Engine: Sendable {
     public var unclaimed: [Sender] {
         let known = data.settings.ownMatchers + (data.partner?.matchers ?? []) + ["REND PAGO APLIC", "RENDIMENTOS", "COFRINHO"]
         var by: [String: [Transaction]] = [:]
-        for t in data.transactions where !t.isOut && t.cardId == nil && t.incomeId == nil && t.refundPairId == nil && !t.ignored {
+        for t in data.transactions where !t.isOut && t.cardId == nil && t.incomeId == nil && t.refundPairId == nil && !t.ignored && !t.isByHand {
             guard t.category == .renda || t.category == .proprias, !Norm.matches(t.raw, known) else { continue }
             let k = Norm.key(Merchants.clean(t.raw))
             if k.count >= 3, !known.contains(where: { Norm.key($0).contains(k) }) { by[k, default: []].append(t) }
@@ -251,6 +251,14 @@ public struct Engine: Sendable {
             if c.contains(d) { return d }
         }
         return c.start
+    }
+
+    /// O próximo recebimento desta entrada, ou o que acabou de vencer e ainda não caiu.
+    public func due(_ i: Income) -> (cycle: Cycle, amount: Money, gap: Int) {
+        func gap(_ c: Cycle) -> Int { abs(payday(of: i, in: c).days(until: today)) }
+        let open = [current, next].filter { i.isActive($0.key) && received(i, in: $0).cents == 0 }
+        let c = open.reduce(nil) { best, c in best.map { gap(c) < gap($0) ? c : $0 } ?? c } ?? next
+        return (c, amount(of: i, in: c), gap(c))
     }
 
     public func received(_ i: Income, in c: Cycle) -> Money {

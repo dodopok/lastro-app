@@ -38,6 +38,7 @@ export function snapshot(d, today) {
     add(`paga com ${c.key}`, e.bills(c).map((b) => `${b.id}:${e.payer(b, c)?.id ?? "-"}`));
   }
   add("sem dono", e.unclaimed.map((u) => `${u.pattern} ${u.list.length} ${u.total}`));
+  add("cai", d.incomes.map((i) => { const x = e.due(i); return `${i.id}:${x.cycle.key}:${x.amount}:${x.gap}`; }));
   add("mudou", d.incomes.map((i) => e.drift(i) ?? 0));
   for (const a of e.alerts) add("alerta", `${a.id} | ${a.title} | ${a.body}`);
   for (const a of e.advice) add("conselho", `${a.title} | ${a.body} | ${a.impact}`);
@@ -132,4 +133,39 @@ test("dois cafés iguais no mesmo aparelho continuam dois", () => {
   const web = base();
   web.settings.name = "Outro";
   assert.equal(k.mergeData(b, phone, web).transactions.filter((t) => t.amount === -777).length, 2);
+});
+
+// MARK: Recebi
+
+const paid = () => ({ ...k.emptyData(), settings: { ...k.emptyData().settings, anchorIncomeId: "s" },
+  accounts: [{ id: "c", name: "Conta", kind: "conta", balance: 10_000, balanceAt: k.dayAt("2026-12-28", 8) }],
+  incomes: [{ id: "s", name: "Salário", amount: 500_000, rule: k.rule.fromEnd(2), matchers: ["AURORA"], tolerance: 15, enabled: true, extras: {} },
+    { id: "b", name: "Bico", amount: 100_000, rule: k.rule.fromEnd(1), matchers: ["AURORA"], tolerance: 15, enabled: true, extras: {} }] });
+const noon = new Date("2026-12-29T13:00:00Z"), bank = (providerId, day, amount, raw) => ({ providerId, day, amount, raw, source: "banco", createdAt: k.dayAt(day) });
+
+test("recebi conta na hora e o banco corrige sem repetir", () => {
+  const d = paid(), note = { amount: 500_000, incomeId: "s", day: "2026-12-29", at: noon };
+  assert.ok(k.receive(d, note));
+  assert.equal(k.receive(d, note), null);
+  assert.equal(k.noted(d, { ...note, amount: 510_000 }).same, false);
+  const e = new k.Engine(d, "2026-12-29");
+  assert.deepEqual([e.balance, e.current.key, e.current.received], [510_000, "2027-01", true]);
+  k.ingest(d, [bank("1", "2027-01-02", 512_345, "PIX RECEBIDO AURORA LTDA")]);
+  assert.equal(d.transactions.length, 1);
+  assert.deepEqual([d.transactions[0].amount, d.transactions[0].providerId, d.transactions[0].incomeId, k.isByHand(d.transactions[0])], [512_345, "1", "s", false]);
+});
+
+test("recebi e depois a notificação do mesmo dinheiro", () => {
+  const d = paid();
+  k.receive(d, { amount: 500_000, incomeId: "s", day: "2026-12-29", at: noon });
+  k.registerNotice(d, "Pix recebido de R$ 5.012,34 de AURORA LTDA", new Date("2026-12-29T15:00:00Z"));
+  k.ingest(d, [bank("1", "2026-12-29", 501_234, "PIX RECEBIDO AURORA LTDA")]);
+  assert.deepEqual(d.transactions.map((t) => [t.amount, t.providerId]), [[501_234, "1"]]);
+});
+
+test("recebi num aparelho e o banco no outro", () => {
+  const b = paid(), phone = paid(), web = paid();
+  k.receive(phone, { amount: 500_000, incomeId: "s", day: "2026-12-29", at: noon });
+  k.ingest(web, [bank("1", "2026-12-29", 501_234, "PIX RECEBIDO AURORA LTDA"), bank("2", "2026-12-29", 100_000, "PIX RECEBIDO AURORA LTDA")]);
+  for (const m of [k.mergeData(b, phone, web), k.mergeData(b, web, phone)]) assert.deepEqual(m.transactions.map((t) => [t.amount, t.incomeId]).sort(), [[100_000, "b"], [501_234, "s"]]);
 });
