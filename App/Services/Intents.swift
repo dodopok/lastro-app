@@ -31,7 +31,7 @@ struct AnotarAvisoIntent: AppIntent {
 /// Para a automação da Carteira: compra por aproximação com um cartão deste iPhone.
 struct AnotarCompraIntent: AppIntent {
     static let title: LocalizedStringResource = "Anotar compra da Carteira"
-    static let description = IntentDescription("Anota no Lastro uma compra feita por aproximação com o iPhone.")
+    static let description = IntentDescription("Anota no Lastro uma compra feita por aproximação.")
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -74,7 +74,7 @@ enum IntentProblem: Error, CustomLocalizedStringResourceConvertible {
     case locked, amount
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .locked: "Desbloqueie o iPhone uma vez para o Lastro anotar."
+        case .locked: "Desbloqueie o aparelho uma vez para o Lastro anotar."
         case .amount: "Não entendi o valor da compra."
         }
     }
