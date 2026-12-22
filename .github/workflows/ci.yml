@@ -26,7 +26,7 @@ jobs:
         working-directory: web
 
   regras:
-    name: Contas do app
+    name: Leitura e fila do app
     runs-on: xcode-27
     timeout-minutes: 15
     steps:

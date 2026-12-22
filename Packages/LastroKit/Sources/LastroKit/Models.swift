@@ -12,6 +12,9 @@ public enum Category: String, Codable, CaseIterable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
+    /// Uma categoria que este app ainda não conhece aparece como Compras, em vez de impedir de abrir.
+    public init(from decoder: Decoder) throws { self = Category(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .compras }
+
     public static let flexible: [Category] = [.delivery, .mercado, .restaurantes, .transporte, .compras, .lazer, .farmacia, .servicos]
     /// As que aparecem na hora de escolher uma categoria à mão.
     public static let choices: [Category] = flexible + [.casa, .familia, .dividas, .parcelas, .igreja, .saude, .pessoas]
@@ -82,12 +85,29 @@ public enum Source: String, Codable, Sendable {
     case arquivo
 }
 
+extension KeyedDecodingContainer {
+    /// Pergunta de um tipo novo chega vazia, e a tela oferece as categorias. O Swift usa esta versão ao abrir um `Transaction`.
+    func decodeIfPresent(_ type: Question.Type, forKey key: Key) throws -> Question? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return try? decode(Question.self, forKey: key)
+    }
+}
+
 public enum Spender: String, Codable, CaseIterable, Sendable { case casa, eu, parceiro }
 
 /// Para que foi um Pix entre o casal.
 public enum PixLabel: Hashable, Codable, Sendable {
     case mesada, casa
     case fatura(cardId: String)
+
+    /// Como o servidor chama este rótulo.
+    var key: String {
+        switch self {
+        case .mesada: "mesada"
+        case .casa: "casa"
+        case .fatura(let id): "fatura:\(id)"
+        }
+    }
 }
 
 /// A pergunta que o app faz quando não tem certeza.
@@ -174,11 +194,12 @@ public enum PayRule: Hashable, Codable, Sendable {
     case businessDayFromEnd(Int)
     case day(Int)
 
-    public func date(year: Int, month: Int) -> Day {
+    /// Como o servidor chama esta regra.
+    var key: String {
         switch self {
-        case .businessDay(let n): BankCalendar.businessDay(n, year: year, month: month)
-        case .businessDayFromEnd(let n): BankCalendar.businessDayFromEnd(n, year: year, month: month)
-        case .day(let d): Day(year, month, min(max(d, 1), Day.lastDay(year, month)))
+        case .businessDay(let n): "businessDay:\(n)"
+        case .businessDayFromEnd(let n): "businessDayFromEnd:\(n)"
+        case .day(let n): "day:\(n)"
         }
     }
 
@@ -311,7 +332,6 @@ public struct Bill: Identifiable, Hashable, Codable, Sendable {
     }
 
     public var hasItems: Bool { items?.isEmpty == false }
-    public func itemsDue(in month: String) -> Money { (items ?? []).filter { $0.number(in: month) != nil }.sum(\.amount) }
 
     public enum Mark: String, Codable, Sendable { case paid, skipped }
 
@@ -434,12 +454,6 @@ public struct MonthPlan: Hashable, Codable, Sendable {
         self.done = done
         self.reserveMoved = reserveMoved
         self.debtsMoved = debtsMoved
-    }
-
-    public var extrasTotal: Money { extras.sum(\.amount) }
-    /// O que ainda está na conta, mas já tem destino.
-    public var held: Money {
-        extras.filter { !$0.paid }.sum(\.amount) + (reserveMoved ? .zero : reserve) + (debtsMoved ? .zero : debts)
     }
 }
 
@@ -575,28 +589,14 @@ public struct AppData: Hashable, Codable, Sendable {
         forecasts = try c.decodeIfPresent([String: Money].self, forKey: .forecasts) ?? [:]
     }
 
-    /// A entrada que vale naquele mês no lugar desta: quem saiu dá lugar a quem entrou.
-    public func standIn(for id: String, in month: String) -> Income? {
-        var i = incomes.first { $0.id == id }
-        for _ in 0..<20 {
-            guard let at = i, !at.isActive(month) else { return i }
-            let before = at.from.map { month < $0 } ?? false
-            i = before ? incomes.first { $0.id == at.replaces } : incomes.first { $0.replaces == at.id }
-        }
-        return nil
-    }
-
     public func limit(_ c: Category) -> Money { limits[c.rawValue] ?? .zero }
 
     public static func decode(_ data: Data) throws -> AppData {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return try d.decode(AppData.self, from: data)
+        try JSON.decoder.decode(AppData.self, from: data)
     }
 
     public func encoded(pretty: Bool = false) throws -> Data {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
+        let e = JSON.encoder
         e.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
         return try e.encode(self)
     }

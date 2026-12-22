@@ -8,7 +8,7 @@ import { Engine, addDays, dayOf } from "../public/kit.js";
 import { bundle, deliver, makeKeys, notesFor, readSubscription } from "../push.js";
 import { createLastro } from "../server.js";
 
-const golden = JSON.parse(readFileSync(new URL("../../Packages/LastroKit/Tests/LastroKitTests/golden.json", import.meta.url)));
+const golden = JSON.parse(readFileSync(new URL("./golden.json", import.meta.url)));
 const demo = () => structuredClone(golden.cases[0].data), TODAY = golden.cases[0].today;
 
 /** Um celular de mentira, que sabe abrir o que chega. */

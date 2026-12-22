@@ -20,7 +20,7 @@ struct DebtScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Falta pagar").font(.body(16, .semibold)).foregroundStyle(Tone.soft)
                     HeroMoney(value: t.left, size: 48, ink: Tone.ink, faded: Tone.muted)
-                    Text((t.end.map { "Acaba em \(MonthKey.name($0)) de \(MonthKey.year($0)). " } ?? "") + "Em \(MonthKey.name(t.from)) são \(BRL.format(b.itemsDue(in: t.from))).")
+                    Text((t.end.map { "Acaba em \(MonthKey.name($0)) de \(MonthKey.year($0)). " } ?? "") + "Em \(MonthKey.name(t.from)) são \(BRL.format(t.due)).")
                         .font(.body(15)).foregroundStyle(Tone.soft).lineSpacing(3).padding(.top, 8)
                     if t.difference.magnitude.cents >= 100 {
                         Tip("Você mandou \(BRL.format(t.difference.magnitude)) \(t.difference.isNegative ? "a menos" : "a mais") do que as parcelas pediam.").padding(.top, 14)
@@ -145,7 +145,7 @@ struct ItemSheet: View {
 
     private func put(_ text: String, _ edit: ([Bill.Item]) -> [Bill.Item]) {
         let items = edit(bill?.items ?? []), month = from
-        store.change(text) { $0.setItems(items, of: billId, from: month) }
+        store.setItems(items, of: billId, from: month, text)
         dismiss()
     }
 }
@@ -155,11 +155,14 @@ struct PasteItemsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @State private var found: [Bill.Item] = []
+    /// O texto que o servidor já leu. Diferente do campo, ainda falta ler.
+    @State private var read = ""
+    @State private var problem: String?
 
     var body: some View {
         let bill = store.data.bills.first { $0.id == billId }
         let from = bill.map { store.engine.tab(of: $0).from } ?? store.engine.next.key
-        let found = Bill.Item.parse(text, month: from)
         SheetBody("Colar a lista", sub: "Uma compra por linha. A parcela escrita é a de \(MonthKey.name(from)).") {
             TextField("Geladeira 3/10 249,90", text: $text, axis: .vertical)
                 .lineLimit(5...10)
@@ -170,13 +173,42 @@ struct PasteItemsSheet: View {
             ForEach(found) { x in
                 PairRow("\(x.title), \(x.count.map { "\(x.number(in: from) ?? 1) de \($0)" } ?? "todo mês")", BRL.format(x.amount))
             }
+            if let problem { Text(problem).font(.body(14)).foregroundStyle(Tone.red) }
             Button(found.isEmpty ? "Anotar" : found.count == 1 ? "Anotar 1 compra" : "Anotar \(found.count) compras") {
                 let items = (bill?.items ?? []) + found
-                store.change(found.count == 1 ? "1 compra anotada" : "\(found.count) compras anotadas") { $0.setItems(items, of: billId, from: from) }
+                store.setItems(items, of: billId, from: from, found.count == 1 ? "1 compra anotada" : "\(found.count) compras anotadas")
                 dismiss()
             }
             .buttonStyle(.big())
-            .disabled(found.isEmpty)
+            .disabled(found.isEmpty || read != text)
+        }
+        .task(id: text) { await look(text, from) }
+    }
+
+    private func look(_ asked: String, _ month: String) async {
+        guard !asked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            found = []
+            problem = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        do {
+            let list = try await store.read(items: asked, month: month)
+            guard !Task.isCancelled else { return }
+            found = list
+            read = asked
+            problem = nil
+        } catch {
+            if !Task.isCancelled { problem = error.localizedDescription }
+        }
+    }
+}
+
+extension AppStore {
+    func setItems(_ items: [Bill.Item], of billId: String, from month: String, _ text: String) {
+        change(text, action: .items(billId: billId, items: items, month: month)) { d in
+            if let i = d.bills.firstIndex(where: { $0.id == billId }) { d.bills[i].items = items.isEmpty ? nil : items }
         }
     }
 }

@@ -51,8 +51,8 @@ struct AdviceScreen: View {
             Button("Dizer o que foi") { if partner { router.go(.parceiro) } else { router.show(.categoria(.pessoas)) } }.buttonStyle(.big(.quiet, height: 50))
         case .dayToDay:
             Button("Definir limites") { router.go(.limites) }.buttonStyle(.big())
-        case .topCategory(let c):
-            let cut = Money(cents: Int((Double(store.engine.average(c).cents) * 2 / 3 / 5_000).rounded()) * 5_000)
+        case .other: EmptyView()
+        case .topCategory(let c, let cut):
             if store.data.limit(c).cents > 0, store.data.limit(c) <= cut {
                 done("Seu limite já é \(BRL.rounded(store.data.limit(c)))")
             } else {

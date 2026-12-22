@@ -148,8 +148,9 @@ struct ReviewScreen: View {
         skipped.removeAll { $0 == t.id }
         answered += 1
         let keep = remember && Ask.canRemember(t)
-        store.change(o.toast) {
-            $0.answer(t.id, category: o.category, billId: o.billId, label: o.label, incomeId: o.incomeId, change: o.change, remember: keep)
+        let answer = Action.Answer(id: t.id, category: o.category, billId: o.billId, label: o.label, incomeId: o.incomeId, change: o.change, remember: keep)
+        store.change(o.toast, action: .answer(answer)) { d in
+            d.preview(t.id) { if let c = o.category { $0.category = c } }
         }
     }
 }
@@ -166,7 +167,7 @@ struct Ask {
         var billId: String?
         var label: PixLabel?
         var incomeId: String?
-        var change: AppData.IncomeChange?
+        var change: Action.IncomeChange?
     }
 
     var title: String

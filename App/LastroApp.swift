@@ -44,7 +44,7 @@ struct LastroApp: App {
         }
     }
 
-    /// Uma mudança feita segundos antes de sair do app ainda chega à versão web.
+    /// Uma mudança feita segundos antes de sair do app ainda chega ao servidor.
     private func sendBeforeSleep() {
         guard store.server != nil else { return }
         let app = UIApplication.shared
@@ -61,10 +61,10 @@ struct LastroApp: App {
         }
     }
 
-    /// O Meu Pluggy atualiza uma vez por dia. Quatro olhadas pegam a novidade no mesmo dia.
+    /// O servidor lê os bancos. Quatro olhadas por dia trazem a novidade, os lembretes e levam avisos que ficaram.
     @MainActor
     static func schedule() {
-        guard AppStore.shared.hasKeys || AppStore.shared.server != nil else { return }
+        guard AppStore.shared.server != nil else { return }
         let r = BGAppRefreshTaskRequest(identifier: syncTask)
         r.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
         try? BGTaskScheduler.shared.submit(r)

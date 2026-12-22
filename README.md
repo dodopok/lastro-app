@@ -6,8 +6,8 @@ e o app só pergunta o que não entendeu.
 ```
 App/                  app para iPhone (SwiftUI, iOS 26 ou mais novo)
 AppTests/             abre cada tela com dados de exemplo e fotografa
-Packages/LastroKit/   as contas: meses, avisos do banco, importação, previsão. Sem interface.
-web/                  versão web e servidor (Node 22, sem dependências)
+Packages/LastroKit/   os modelos, a leitura que vem do servidor e a fila de mudanças. Sem interface.
+web/                  o servidor, as contas e a versão web (Node 22, sem dependências)
 project.yml           projeto do Xcode, gerado com XcodeGen
 ```
 
@@ -17,14 +17,13 @@ project.yml           projeto do Xcode, gerado com XcodeGen
 brew install xcodegen
 xcodegen generate
 open Lastro.xcodeproj
-swift test --package-path Packages/LastroKit   # só as contas, em segundos
+swift test --package-path Packages/LastroKit   # roda no Mac e no Linux, em segundos
 ```
 
 ## Versão web e servidor
 
-O servidor entrega as mesmas telas no navegador, guarda os dados e lê o Meu Pluggy a cada seis horas. O app do iPhone funciona
-sozinho ou ligado a ele: em Ajustes, Versão web, entre com o endereço e a senha. Quando os dois lados mudam ao mesmo tempo, o
-servidor junta as mudanças.
+O servidor guarda os dados, faz as contas, lê o Meu Pluggy a cada seis horas e entrega as telas no navegador. O app do iPhone
+entra nele com o endereço e a senha, e mostra as mesmas contas. Quando dois aparelhos mudam ao mesmo tempo, o servidor junta.
 
 ```sh
 cd web
@@ -40,8 +39,20 @@ LASTRO_SECRET=$(openssl rand -hex 32) LASTRO_CODE=TESTE-1234 LASTRO_INSECURE=1 n
 | `PORT` | Porta, 3000 se faltar. |
 | `LASTRO_INSECURE` | `1` só para testar sem HTTPS. |
 
-`web/public/kit.js` repete as contas do `LastroKit`. `golden.json` guarda os resultados do Swift, e os testes conferem se os dois
-batem. Mudou uma conta num lado, mude no outro.
+### Onde ficam as contas
+
+As contas existem num lugar só, `web/public/kit.js`. Corrigiu uma, ela vale na web e no app assim que o servidor é publicado.
+
+- `web/view.js` monta a leitura do app: todos os números que as telas mostram, já prontos. Um app antigo continua lendo respostas
+  novas, então ali só se acrescenta campo. Nunca tire, renomeie nem mude o tipo de um.
+- `web/actions.js` tem o que o app pede: mudar um campo, responder uma pergunta, importar um arquivo, desfazer.
+- No iPhone, `Engine` só procura os números na leitura. O app mostra a mudança na hora, manda, e troca pelas contas que voltam.
+- Sem internet, o app mostra a última leitura e não grava mudanças. Os avisos do banco são exceção: ficam guardados no iPhone e
+  vão quando a internet volta, com a hora em que chegaram.
+- Até a build 7, o app usa `GET` e `PUT /api/dados`. Essas rotas continuam iguais.
+
+`web/test/golden.json` guarda resultados conferidos, para nenhuma conta mudar sem querer. `App/Resources/exemplo.json` são os dados
+de exemplo do app: depois de mudar uma conta, rode `node tools/exemplo.js` em `web/`.
 
 ## Como os gastos entram
 
@@ -52,7 +63,7 @@ batem. Mudou uma conta num lado, mude no outro.
 
 ## Avisos
 
-Conta vencendo, salário que caiu, dinheiro que não cobre o que vence, limite no fim e resumo de segunda. O app agenda no próprio iPhone.
+Conta vencendo, salário que caiu, dinheiro que não cobre o que vence, limite no fim e resumo de segunda. O servidor escreve e o app agenda no próprio iPhone.
 Na web o servidor manda por Web Push (`web/push.js`), sem dependências. No iPhone, o site precisa estar na Tela de Início.
 
 ## TestFlight
@@ -64,4 +75,4 @@ Tudo que entra no `main` vira uma versão nova (`.github/workflows/testflight.ym
 
 Este repositório é público. Dados de verdade, arquivos de início e chaves nunca entram aqui: os exemplos são inventados.
 
-Sem a versão web, tudo fica no iPhone. Com ela, os dados também ficam no servidor de quem instalou, criptografados e atrás de senha.
+Os dados ficam no servidor de quem instalou, criptografados e atrás de senha. O iPhone guarda uma cópia da última leitura.

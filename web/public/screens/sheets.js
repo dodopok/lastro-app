@@ -1,5 +1,5 @@
 // As folhas que abrem por cima: lançamento, conta, entrada, cartão, par, dinheiro, arquivo e confirmações.
-import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, shiftKey, stamp } from "../kit.js";
+import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp } from "../kit.js";
 import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, say } from "../state.js";
 import { BigMoney, CategoryChips, Chip, Chips, DayPicker, Field, Icon, MoneyField, Problem, RulePicker, Sheet, Switch, SwitchRow, Tip, fieldText, html, money, pieces, useState } from "../ui.js";
 
@@ -131,14 +131,9 @@ function IncomeForm({ id: from }) {
 
 // MARK: Compras de uma dívida em parcelas
 
-/** Troca a lista de compras e guarda na conta o valor do mês que vem. */
 const saveItems = (d, id, edit) => {
-  const b = d.bills.find((x) => x.id === id), { from } = S.engine.tab(b);
-  b.items = edit(b.items ?? []);
-  if (!b.items.length) { delete b.items; delete b.itemsFrom; return; }
-  b.itemsFrom ??= from;
-  delete b.debtLeft;
-  b.amount = itemsDue(b, from) || b.amount;
+  const b = d.bills.find((x) => x.id === id);
+  setItems(d, id, edit(b.items ?? []), S.engine.tab(b).from);
 };
 
 function ItemForm({ id: { bill, item } }) {

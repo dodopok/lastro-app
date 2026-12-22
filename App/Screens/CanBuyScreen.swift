@@ -5,9 +5,15 @@ struct CanBuyScreen: View {
     @Environment(AppStore.self) private var store
     @State private var amount = Money.zero
     @State private var times = 1
+    /// A última resposta do servidor. Enquanto a próxima não chega, ela fica apagada.
+    @State private var answer: Engine.Purchase?
+    @State private var problem: String?
+    @State private var asking = false
+
+    private struct Ask: Equatable { var amount: Money; var times: Int }
 
     var body: some View {
-        let r = store.engine.canBuy(amount, installments: times)
+        let r = amount.cents > 0 && problem == nil ? answer : nil
         ScrollView {
             VStack(spacing: 0) {
                 Text(BRL.format(amount)).font(.display(52)).tracking(-2).monospacedDigit().foregroundStyle(amount.cents == 0 ? Tone.field : Tone.ink)
@@ -24,21 +30,52 @@ struct CanBuyScreen: View {
                 .scrollIndicators(.hidden)
                 .padding(.top, 10)
                 verdict(r).padding(.horizontal, 20).padding(.top, 18)
-                table(r).padding(.horizontal, 20).padding(.top, 14)
+                table(r).padding(.horizontal, 20).padding(.top, 14).opacity(asking && r != nil ? 0.5 : 1)
                 Keypad(value: $amount, height: 50).padding(.horizontal, 20).padding(.top, 16)
             }
             .padding(.bottom, 40)
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Tone.ground)
+        .task(id: Ask(amount: amount, times: times)) { await ask() }
         .navigationTitle("Posso comprar?")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func words(_ r: Engine.Purchase) -> (String, String) {
+    /// Espera a pessoa parar de digitar e pergunta ao servidor.
+    private func ask() async {
+        guard amount.cents > 0 else {
+            asking = false
+            problem = nil
+            answer = nil
+            return
+        }
+        asking = true
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        do {
+            let r = try await store.canBuy(amount, times: times)
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.card) {
+                answer = r
+                problem = r == nil ? "Atualize o app pra ver esta resposta." : nil
+                asking = false
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.card) {
+                problem = error.localizedDescription
+                asking = false
+            }
+        }
+    }
+
+    private func words(_ r: Engine.Purchase?) -> (String, String) {
         guard amount.cents > 0 else { return ("Digite o valor", "Eu comparo com a sobra dos próximos meses.") }
+        if let problem { return ("Não deu pra calcular", problem) }
+        guard let r, let first = r.months.first else { return ("Calculando", "Comparo com a sobra dos próximos meses.") }
+        if asking { return ("Calculando", "Comparo com a sobra dos próximos meses.") }
         let parts = times > 1 ? "São \(times) parcelas de \(BRL.format(r.installment)). " : ""
-        let first = r.months[0]
         switch r.verdict {
         case .fits: return ("Cabe", parts + "A sobra de \(first.cycle.name) fica em \(BRL.rounded(first.with)).")
         case .tight: return ("Cabe, mas aperta", parts + "Sobra pouca folga nos próximos meses.")
@@ -48,8 +85,8 @@ struct CanBuyScreen: View {
         }
     }
 
-    private func verdict(_ r: Engine.Purchase) -> some View {
-        let w = words(r), v = r.verdict, idle = amount.cents == 0
+    private func verdict(_ r: Engine.Purchase?) -> some View {
+        let w = words(r), idle = r == nil || asking, v = r?.verdict ?? .fits
         let fill = idle || v == .tight ? Tone.tile : v == .no ? Tone.redSoft : Tone.petrol
         let ink = idle || v == .tight ? Tone.ink : v == .no ? Tone.redInk : Color.white
         return HStack(alignment: .top, spacing: 14) {
@@ -67,20 +104,26 @@ struct CanBuyScreen: View {
         .background(fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(Motion.card, value: v)
         .animation(Motion.card, value: idle)
-        .sensoryFeedback(trigger: v) { _, new in idle ? nil : new == .no ? .warning : .success }
+        .sensoryFeedback(trigger: idle ? nil : v) { _, new in new == nil ? nil : new == .no ? .warning : .success }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }
 
-    private func table(_ r: Engine.Purchase) -> some View {
-        Grid(horizontalSpacing: 14, verticalSpacing: 0) {
+    private func table(_ r: Engine.Purchase?) -> some View {
+        // Antes da resposta, a sobra de cada mês como está.
+        let e = store.engine
+        let months = r?.months ?? (1...3).map { n in
+            let c = e.cycle(n), left = e.forecast(c).left
+            return Engine.Purchase.Month(cycle: c, without: left, with: left)
+        }
+        return Grid(horizontalSpacing: 14, verticalSpacing: 0) {
             GridRow {
                 Text("Sobra em").gridColumnAlignment(.leading)
                 Text("sem comprar").gridColumnAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
                 Text("comprando").gridColumnAlignment(.trailing)
             }
             .font(.body(14)).foregroundStyle(Tone.muted).padding(.bottom, 6)
-            ForEach(r.months.prefix(3)) { m in
+            ForEach(months.prefix(3)) { m in
                 Rectangle().fill(Tone.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     Text(m.cycle.title).font(.body(16, .semibold))

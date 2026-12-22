@@ -19,11 +19,7 @@ struct AnotarAvisoIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let store = AppStore.shared
-        guard store.reloadIfLocked() else { throw IntentProblem.locked }
-        // Alguns bancos dizem "Compra aprovada" só no título.
-        store.register(notice: [titulo, texto].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ": "))
-        await store.flush()
+        try await keep(PendingNotice(title: titulo, text: texto))
         return .result()
     }
 }
@@ -48,13 +44,16 @@ struct AnotarCompraIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let store = AppStore.shared
-        guard store.reloadIfLocked() else { throw IntentProblem.locked }
-        guard let m = BRL.parseLoose(valor), m.cents > 0 else { throw IntentProblem.amount }
-        store.register(applePay: m, merchant: loja, card: cartao)
-        await store.flush()
+        if try await keep(PendingNotice(amount: valor, shop: loja, card: cartao)) == .refused { throw IntentProblem.amount }
         return .result()
     }
+}
+
+/// Primeiro guarda no aparelho, depois manda. Sem internet o atalho termina bem, e o aviso vai na próxima vez.
+@MainActor
+@discardableResult
+private func keep(_ n: PendingNotice) async throws -> AppStore.Delivery {
+    do { return try await AppStore.shared.note(n) } catch { throw IntentProblem.locked }
 }
 
 struct QuantoPossoGastarIntent: AppIntent {
@@ -65,16 +64,20 @@ struct QuantoPossoGastarIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let store = AppStore.shared
         guard store.reloadIfLocked() else { throw IntentProblem.locked }
-        store.wake()
-        return .result(dialog: "Hoje dá pra gastar \(BRL.format(store.engine.safe.perDay)).")
+        await store.refresh()
+        guard store.hasReading else { throw IntentProblem.empty }
+        let value = BRL.format(store.engine.safe.perDay)
+        if store.isStale { return .result(dialog: "Sem internet agora. Na última leitura, de \(store.engine.today.long), dava pra gastar \(value) por dia.") }
+        return .result(dialog: "Hoje dá pra gastar \(value).")
     }
 }
 
 enum IntentProblem: Error, CustomLocalizedStringResourceConvertible {
-    case locked, amount
+    case locked, amount, empty
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .locked: "Desbloqueie o aparelho uma vez para o Lastro anotar."
+        case .locked: "Não consegui guardar. Desbloqueie o aparelho uma vez e tente de novo."
+        case .empty: "Abra o Lastro e entre nos seus dados primeiro."
         case .amount: "Não entendi o valor da compra."
         }
     }

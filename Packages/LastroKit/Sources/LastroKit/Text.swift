@@ -9,16 +9,6 @@ public enum Norm {
             .joined(separator: " ")
     }
 
-    /// Algum dos trechos aparece no texto? Trecho vazio nunca casa.
-    public static func matches(_ text: String, _ patterns: [String]) -> Bool {
-        guard !patterns.isEmpty else { return false }
-        let t = key(text)
-        return patterns.contains { p in
-            let k = key(p)
-            return !k.isEmpty && t.contains(k)
-        }
-    }
-
     static let small: Set<String> = ["DE", "DA", "DO", "DAS", "DOS", "E"]
     static let company: Set<String> = ["LTDA", "LTDA.", "LT", "SA", "S.A.", "S.A", "S/A", "ME", "EIRELI", "EPP", "COMERCIO",
                                        "COMERCIAL", "COME", "COMERC", "CIA"]

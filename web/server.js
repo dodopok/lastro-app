@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { Engine, dayOf, emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
+import { ACTIONS, Problem, QUESTIONS, applyPatch } from "./actions.js";
 import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
 import { bundle, deliver, makeKeys, notesFor, readSubscription } from "./push.js";
 import { Store } from "./store.js";
+import { makeView } from "./view.js";
 
 const slow = promisify(scrypt);
 const MAX_BODY = 12 * 1024 * 1024;
@@ -125,6 +127,38 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       notices: store.sessions().some((s) => s.kind === "aviso") };
   };
 
+  // MARK: App do iPhone
+
+  // Uma versão nova do servidor pode mudar a conta sem mudar os dados, então o código também faz parte da marca.
+  const build = digest(["./public/kit.js", "./public/merchants.js", "./view.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\0")).toString("base64url").slice(0, 10);
+  const banks = () => ({ on: !!store.get("pluggy"), error: store.get("sync")?.error ?? null });
+
+  /** Os dados e as contas prontas. Se o app já tem esta leitura, volta só a marca. */
+  function reading(mark = null) {
+    const today = dayOf(new Date()), now = `${store.rev}.${today}.${build}`;
+    if (mark === now) return { mark: now, banks: banks() };
+    const { rev, data } = store.latest(), d = data ?? emptyData();
+    return { mark: now, rev, data: d, view: makeView(d, today), banks: banks() };
+  }
+
+  /** Muda e confere: o que sai daqui precisa continuar abrindo. */
+  function changeSafely(body) {
+    const before = store.rev;
+    let result;
+    change((d) => {
+      result = body(d);
+      if (!readData(d)) throw new Problem("Não entendi essa mudança.");
+      makeView(d, dayOf(new Date()));
+    });
+    return { before, result: result ?? null, ...reading() };
+  }
+
+  /** A hora em que o aviso chegou no iPhone. Ele pode ter esperado a internet voltar. */
+  function noticeTime(s) {
+    const t = Date.parse(s ?? ""), now = Date.now();
+    return t <= now + 300_000 && t > now - 60 * 86_400_000 ? new Date(t) : new Date();
+  }
+
   async function hash(password, salt = randomBytes(16).toString("base64url")) {
     return { salt, key: (await slow(password.normalize("NFC"), salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })).toString("base64url") };
   }
@@ -188,6 +222,34 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       return { rev: store.save(merged), data: merged };
     } },
 
+    "GET /api/app": { run: ({ query }) => reading(query.get("marca")) },
+
+    /** Mudanças de campo, uma ação, ou as duas de uma vez. */
+    "POST /api/app/mudar": { run({ body }) {
+      const { patch, action, args } = body;
+      if (action !== undefined && !Object.hasOwn(ACTIONS, action)) throw new Refusal(400, "Esta versão da web ainda não sabe fazer isso.");
+      return changeSafely((d) => {
+        if (patch) applyPatch(d, patch);
+        return action === undefined ? null : ACTIONS[action](d, args ?? {});
+      });
+    } },
+
+    /** Desfaz só aquela mudança e guarda o que chegou depois dela. */
+    "POST /api/app/desfazer": { run({ body }) {
+      const was = body.before === 0 ? emptyData() : store.at(body.before), then = store.at(body.after);
+      if (!was || !then) throw new Refusal(410, "Já passou tempo demais pra desfazer.");
+      return changeSafely((d) => {
+        const merged = mergeData(then, was, structuredClone(d));
+        for (const k of Object.keys(d)) delete d[k];
+        Object.assign(d, merged);
+      });
+    } },
+
+    "POST /api/app/perguntar": { run({ body }) {
+      if (!Object.hasOwn(QUESTIONS, body.question)) throw new Refusal(400, "Esta versão da web ainda não sabe responder isso.");
+      return QUESTIONS[body.question](store.latest().data ?? emptyData(), body.args ?? {}, dayOf(new Date()));
+    } },
+
     "POST /api/pluggy": { async run({ body }) {
       const old = store.get("pluggy"), text = (x) => String(x ?? "").trim();
       const items = (Array.isArray(body.items) ? body.items : []).map(text).filter(Boolean).slice(0, 30);
@@ -239,16 +301,18 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
 
     "POST /api/aviso": { kinds: ["aviso", "app", "web"], run({ body }) {
       const text = (x) => (typeof x === "string" ? x.trim().slice(0, 1000) : "");
+      // O iPhone manda de novo quando não sabe se chegou. O código faz valer uma vez só.
+      const at = noticeTime(body.quando), id = /^[\w-]{8,64}$/.test(body.id ?? "") ? body.id : null;
       let t = null;
       if (text(body.valor)) {
         const amount = parseLoose(text(body.valor));
         if (!amount) throw new Refusal(400, "Não entendi o valor da compra.");
-        change((d) => { t = registerPurchase(d, amount, text(body.loja) || "Compra", text(body.cartao) || null); });
+        change((d) => { t = registerPurchase(d, amount, text(body.loja) || "Compra", text(body.cartao) || null, at, id); });
       } else {
         // Alguns bancos dizem "Compra aprovada" só no título.
         const notice = [text(body.titulo), text(body.texto)].filter(Boolean).join(": ");
         if (!notice) throw new Refusal(400, "Faltou o texto do aviso.");
-        change((d) => { t = registerNotice(d, notice); });
+        change((d) => { t = registerNotice(d, notice, at, id); });
       }
       return { anotado: !!t };
     } },
@@ -334,10 +398,10 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       if (req.headers["if-none-match"] === f.etag) return res.writeHead(304, { etag: f.etag }).end();
       return send(req, res, 200, f.body, f.type, { etag: f.etag, "cache-control": f.type === "font/ttf" ? "public, max-age=2592000" : "no-cache" }, f.gzip);
     } catch (e) {
-      const known = e instanceof Refusal || e instanceof PluggyError;
+      const known = e instanceof Refusal || e instanceof PluggyError || e instanceof Problem;
       if (!known) console.error(req.method, req.url?.split("?")[0], e.stack);
       if (res.headersSent) return res.destroy();
-      return send(req, res, e instanceof Refusal ? e.status : known ? 502 : 500, Buffer.from(JSON.stringify({ error: known ? e.message : "Algo deu errado aqui. Tente de novo." })), "application/json");
+      return send(req, res, e instanceof Refusal ? e.status : e instanceof Problem ? 400 : known ? 502 : 500, Buffer.from(JSON.stringify({ error: known ? e.message : "Algo deu errado aqui. Tente de novo." })), "application/json");
     }
   });
   http.tell = tellOnce;

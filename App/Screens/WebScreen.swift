@@ -1,9 +1,10 @@
 import LastroKit
 import SwiftUI
 
-/// Liga este iPhone à versão web. Os dois passam a mostrar a mesma coisa.
+/// O servidor onde os dados moram. O app e a web mostram as mesmas contas.
 struct WebScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.openURL) private var openURL
     @State private var leaving = false
     @State private var again = false
@@ -23,10 +24,10 @@ struct WebScreen: View {
                     if store.serverError != nil {
                         Button("Entrar de novo") { withAnimation(Motion.card) { again = true } }.buttonStyle(.big(height: 50)).padding(.bottom, 10)
                     }
-                    Button("Usar só neste iPhone") { leaving = true }.buttonStyle(.big(.danger, height: 48))
+                    Button("Sair deste iPhone") { leaving = true }.buttonStyle(.big(.danger, height: 48))
                 }
             } else {
-                Lead("Abra o Lastro no computador com os mesmos dados. Entre com o endereço e a senha que você criou lá.")
+                Lead("Seus dados e as contas moram na versão web. Entre com o endereço e a senha que você criou lá.")
                 WebForm(address: store.server?.address ?? "") {
                     withAnimation(Motion.card) { again = false }
                     store.say("Versão web ligada")
@@ -34,17 +35,29 @@ struct WebScreen: View {
                 .padding(.horizontal, 20).padding(.top, 24)
             }
         }
-        .confirmationDialog("Usar só neste iPhone?", isPresented: $leaving, titleVisibility: .visible) {
-            Button("Usar só aqui", role: .destructive) { withAnimation(Motion.card) { store.leaveServer() } }
+        .confirmationDialog("Sair deste iPhone?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Sair", role: .destructive) {
+                router.home()
+                store.leaveServer()
+            }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Os dados ficam nos dois lugares, mas param de andar juntos.\(store.hasKeys ? " Os bancos continuam ligados só na versão web." : "")")
+            Text(store.leavingText)
         }
+    }
+}
+
+extension AppStore {
+    var leavingText: String {
+        let n = pendingNotices.count
+        return "A última leitura sai deste iPhone. Tudo continua na web, e você pode entrar de novo quando quiser."
+            + (n == 0 ? "" : " \(n == 1 ? "1 aviso do banco ainda não foi mandado e fica guardado" : "\(n) avisos do banco ainda não foram mandados e ficam guardados") aqui até você entrar.")
     }
 }
 
 /// A mesma entrada, por cima da tela de boas-vindas.
 struct WebEntry: View {
+    var address: String
     var done: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -52,8 +65,8 @@ struct WebEntry: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Entrar na versão web").font(.display(28)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
-                Text("Seus dados vêm pra cá e os dois andam juntos.").font(.body(17)).foregroundStyle(Tone.soft)
-                WebForm(address: "", done: done).padding(.top, 14)
+                Text("Seus dados moram na versão web. Entre com o endereço e a senha que você criou lá.").font(.body(17)).foregroundStyle(Tone.soft)
+                WebForm(address: address, done: done).padding(.top, 14)
                 Button("Agora não") { dismiss() }.buttonStyle(.big(.plain, height: 48))
             }
             .padding(.horizontal, 20)
@@ -76,8 +89,8 @@ struct WebForm: View {
 
     private struct Choice: Identifiable {
         let id = UUID()
-        var web: AppData
-        var rev: Int
+        var web: Int
+        var mine: Int
         var key: ServerKey
     }
 
@@ -101,11 +114,11 @@ struct WebForm: View {
         }
         .sensoryFeedback(.error, trigger: problem) { $1 != nil }
         .confirmationDialog("Qual dos dois vale?", isPresented: Binding(get: { choice != nil }, set: { if !$0 { choice = nil } }), titleVisibility: .visible, presenting: choice) { c in
-            Button("Usar os dados da web") { run { await store.take(c.web, rev: c.rev, key: c.key) } }
-            Button("Usar os deste iPhone", role: .destructive) { run { await store.send(rev: c.rev, key: c.key) } }
+            Button("Usar os dados da web") { run { try await store.take(c.key) } }
+            Button("Usar os deste iPhone", role: .destructive) { run { try await store.sendMine(c.key) } }
             Button("Cancelar", role: .cancel) { store.giveUp(c.key) }
         } message: { c in
-            Text("A web tem \(c.web.transactions.count) lançamentos e este iPhone tem \(store.data.transactions.count). O outro lado é trocado.")
+            Text("A web tem \(c.web) lançamentos e este iPhone tem \(c.mine). O outro lado é trocado.")
         }
     }
 
@@ -117,18 +130,20 @@ struct WebForm: View {
             do {
                 switch try await store.enterServer(address, password: password) {
                 case .done: finish()
-                case .choose(let web, let rev, let key): choice = Choice(web: web, rev: rev, key: key)
+                case .choose(let web, let mine, let key): choice = Choice(web: web, mine: mine, key: key)
                 }
             } catch { withAnimation { problem = error.localizedDescription } }
         }
     }
 
-    private func run(_ body: @escaping () async -> Void) {
+    private func run(_ body: @escaping () async throws -> Void) {
         busy = true
         Task {
-            await body()
-            busy = false
-            finish()
+            defer { busy = false }
+            do {
+                try await body()
+                finish()
+            } catch { withAnimation { problem = error.localizedDescription } }
         }
     }
 

@@ -102,18 +102,6 @@ public enum BRL {
         return Money(cents: cents)
     }
 
-    /// Lê valor com moeda e em qualquer um dos formatos: "R$ 12,50", "12.50", "BRL 1,234.50".
-    public static func parseLoose(_ text: String) -> Money? {
-        var s = text.filter { $0.isASCII && $0.isNumber || $0 == "," || $0 == "." }
-        while let l = s.last, l == "," || l == "." { s.removeLast() }
-        guard s.contains(where: \.isNumber) else { return nil }
-        if let i = s.lastIndex(where: { $0 == "," || $0 == "." }), s.distance(from: i, to: s.endIndex) <= 3 {
-            let whole = s[..<i].filter(\.isNumber), frac = s[s.index(after: i)...]
-            return parse("\(whole),\(frac)")
-        }
-        return parse(s.filter(\.isNumber))
-    }
-
     static func roundedReais(_ m: Money) -> Int {
         Int((Double(m.cents) / 100).rounded(.toNearestOrAwayFromZero))
     }

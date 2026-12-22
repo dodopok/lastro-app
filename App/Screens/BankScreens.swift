@@ -8,6 +8,7 @@ struct NoticesScreen: View {
         Page("Gastos na hora") {
             Lead("O banco avisa no iPhone e o Lastro anota em segundos. É de graça.")
             NoticeGuide().padding(.horizontal, 20).padding(.top, 20)
+            NoticesWaiting()
             NoticeHistory()
             Block("Se um aviso falhar", note: "Uma vez por dia o Meu Pluggy confere tudo. Ele completa o que faltou e não repete o que já entrou.") { EmptyView() }
         }
@@ -19,7 +20,8 @@ struct NoticeGuide: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var test = "Compra aprovada no débito: R$ 72,57 em IFD*CANTINA DA PRACA"
-    @State private var tested: Notice?
+    @State private var tested: NoticeAnswer.Notice?
+    @State private var testing = false
     @State private var showCard = false
 
     var body: some View {
@@ -58,12 +60,20 @@ struct NoticeGuide: View {
                 Text("Testar com um aviso").font(.display(18, bold: true)).foregroundStyle(Tone.ink)
                 Text("Cole um aviso do seu banco e veja o que eu entendo. Nada é gravado.").font(.body(15)).foregroundStyle(Tone.soft)
                 Field(label: "Texto do aviso", text: $test, mono: true)
-                Button("Testar") {
-                    withAnimation(Motion.card) { tested = NoticeParser.parse(test) }
-                    if tested == nil { store.say("Não achei uma compra nem um Pix nesse texto") }
-                }
-                .buttonStyle(.big(.quiet, height: 50))
+                Button("Testar", action: tryOut).buttonStyle(.big(.quiet, height: 50)).disabled(testing)
             }
+        }
+    }
+
+    private func tryOut() {
+        testing = true
+        Task {
+            defer { testing = false }
+            do {
+                let n = try await store.read(notice: test)
+                withAnimation(Motion.card) { tested = n }
+                if n == nil { store.say("Não achei uma compra nem um Pix nesse texto") }
+            } catch { store.say(error.localizedDescription) }
         }
     }
 
@@ -76,8 +86,7 @@ struct NoticeGuide: View {
     }
 
     private var demo: some View {
-        let n = tested, hit = n.map { Merchants.identify($0.party) }
-        let cat = hit?.category ?? (n == nil ? .delivery : n?.kind == .pixRecebido ? .renda : .pessoas)
+        let n = tested, cat = n?.category ?? .delivery
         return VStack(alignment: .leading, spacing: 0) {
             Text(n == nil ? "Exemplo de aviso do banco" : "Eu li assim").font(.body(14)).foregroundStyle(Tone.onDark)
             Text(n == nil ? "Compra de R$ 72,57 no débito, iFood" : test).font(.body(16, .semibold)).foregroundStyle(.white).padding(.top, 4).padding(.bottom, 14)
@@ -85,7 +94,7 @@ struct NoticeGuide: View {
             HStack(spacing: 12) {
                 IconTile(symbol: cat.symbol, dark: true).contentTransition(.symbolEffect(.replace))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(hit?.title.isEmpty == false ? hit!.title : "iFood").font(.body(16, .semibold))
+                    Text(n.map { $0.title.isEmpty ? "Sem nome" : $0.title } ?? "iFood").font(.body(16, .semibold))
                     Text("Anotado em \(store.name(cat))").font(.body(14)).foregroundStyle(Tone.onDark)
                 }
                 Spacer()
@@ -98,6 +107,26 @@ struct NoticeGuide: View {
         .background(Tone.petrol, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .sensoryFeedback(.success, trigger: tested) { $1 != nil }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Avisos que chegaram sem internet. Vão sozinhos quando ela volta.
+private struct NoticesWaiting: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        let list = store.pendingNotices
+        if !list.isEmpty {
+            Block("Esperando a internet", note: "Estão guardados neste iPhone e vão sozinhos, com a hora em que chegaram.") {
+                ForEach(list.suffix(8)) { n in
+                    Row {
+                        Image(systemName: "clock").font(.system(size: 20)).foregroundStyle(Tone.muted).frame(width: 28)
+                        TwoLines(title: n.texto ?? [n.valor, n.loja].compactMap { $0 }.joined(separator: " em "),
+                                 sub: n.quando.formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "pt_BR"))))
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 
@@ -163,9 +192,9 @@ struct BanksScreen: View {
                     if let e = store.syncError { Text(e).font(.body(14)).foregroundStyle(Tone.red).padding(.top, 10) }
                 }
             }
-            if !store.unlinkedCards.isEmpty {
+            if !store.engine.unlinkedCards.isEmpty {
                 Block("Que cartão é este?", note: "O Meu Pluggy trouxe estes cartões. Diga qual é qual pra eu ler as compras.") {
-                    ForEach(store.unlinkedCards) { a in
+                    ForEach(store.engine.unlinkedCards) { a in
                         Menu {
                             ForEach(d.cards.filter { $0.accountId == nil }) { c in Button(c.name) { store.link(a, to: c.id) } }
                             Button("É um cartão novo", systemImage: "plus") { store.link(a, to: nil) }
@@ -291,14 +320,8 @@ struct PluggyForm: View {
             }
             .buttonStyle(.big())
             .disabled(!ready || busy)
-            Text("Os códigos ficam \(store.server == nil ? "nas Chaves deste iPhone" : "no seu servidor da versão web, criptografados"). O Lastro só lê: não vê sua senha e não move dinheiro.")
+            Text("Os códigos ficam no seu servidor da versão web, criptografados. O Lastro só lê: não vê sua senha e não move dinheiro.")
                 .font(.body(14)).foregroundStyle(Tone.muted).lineSpacing(3)
-        }
-        .onAppear {
-            guard clientId.isEmpty, let k = Keychain.read(), !store.frozen else { return }
-            clientId = k.clientId
-            secret = k.clientSecret
-            items = k.items.joined(separator: "\n")
         }
         .sensoryFeedback(.error, trigger: problem) { $1 != nil }
     }
@@ -310,7 +333,7 @@ struct PluggyForm: View {
             VStack(spacing: 0) {
                 figure(e.understood, "entendi sozinho neste mês")
                 figure(e.questions.count, "precisam de você")
-                figure(store.unlinkedCards.count, "cartões pra identificar em Bancos")
+                figure(e.unlinkedCards.count, "cartões pra identificar em Bancos")
             }
             .padding(.vertical, 24)
             Button("Continuar", action: done).buttonStyle(.big())

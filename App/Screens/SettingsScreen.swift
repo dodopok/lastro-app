@@ -16,7 +16,7 @@ struct SettingsScreen: View {
         Page("Ajustes") {
             if store.isDemo {
                 Block(top: 12) {
-                    Tip("Você está vendo **dados de exemplo**. Apague pra começar com os seus.") {
+                    Tip("Você está vendo **dados de exemplo**. Saia pra começar com os seus.") {
                         Button("Começar com os meus") { erase() }.buttonStyle(.big(.orange, height: 50))
                     }
                 }
@@ -53,7 +53,7 @@ struct SettingsScreen: View {
                 SwitchRow(title: "Limites", sub: "Quando uma categoria vai acabar ou passou", on: setting(\.limitAlert, needsPermission: true))
             }
             Block("App") {
-                NavRow(title: "Versão web", sub: store.server.map { store.serverError ?? "Ligada a \($0.host)" } ?? "Os mesmos dados no computador", symbol: "laptopcomputer.and.iphone") { router.go(.web) }
+                NavRow(title: "Versão web", sub: store.server.map { store.serverError ?? "Ligada a \($0.host)" } ?? "Onde seus dados ficam", symbol: "laptopcomputer.and.iphone") { router.go(.web) }
                 SwitchRow(title: "Face ID ao abrir", sub: "Esconde os valores na troca de apps", on: Binding(get: { d.settings.lock }, set: { on in
                     Task { if await lock.confirm("Mudar o Face ID do Lastro") { store.change { $0.settings.lock = on } } }
                 }))
@@ -61,25 +61,23 @@ struct SettingsScreen: View {
                 action("Exportar tudo", "square.and.arrow.up") {
                     do { exported = ExportFile(url: try store.export()) } catch { store.say("Não consegui criar o arquivo.") }
                 }
-                action("Apagar tudo e recomeçar", "trash", danger: true) { erasing = true }
+                action(store.isDemo ? "Sair do exemplo" : "Sair deste iPhone", "rectangle.portrait.and.arrow.right", danger: true) { erasing = true }
             }
-            Text(store.server == nil ? "Seus dados ficam só neste iPhone. Exporte de vez em quando pra ter uma cópia."
-                : "Seus dados ficam neste iPhone e no seu servidor da versão web, criptografados.")
+            Text("Seus dados e as contas ficam no seu servidor da versão web, criptografados. O iPhone guarda a última leitura pra abrir sem internet.")
                 .font(.body(14)).foregroundStyle(Tone.muted).lineSpacing(3).padding(.horizontal, 20).padding(.top, 20)
         }
         .importer($picking, into: $file, store: store)
         .incoming($file)
         .sheet(item: $exported) { f in ShareSheet(url: f.url).presentationDetents([.medium, .large]) }
-        .confirmationDialog("Apagar tudo?", isPresented: $erasing, titleVisibility: .visible) {
-            Button("Apagar tudo", role: .destructive) { erase() }
+        .confirmationDialog(store.isDemo ? "Sair do exemplo?" : "Sair deste iPhone?", isPresented: $erasing, titleVisibility: .visible) {
+            Button("Sair", role: .destructive) { erase() }
             Button("Cancelar", role: .cancel) {}
-        } message: { Text(store.server == nil ? "Lançamentos, contas, limites e os códigos do Meu Pluggy saem deste iPhone. Não dá pra desfazer. Exporte antes se quiser guardar."
-            : "Tudo sai deste iPhone. O que está na versão web continua lá, e você pode entrar de novo quando quiser.") }
+        } message: { Text(store.isDemo ? "Você volta pra tela de início e entra com os seus dados." : store.leavingText) }
     }
 
     private func erase() {
         router.home()
-        store.eraseAll()
+        store.leaveServer()
     }
 
     private func setting(_ k: WritableKeyPath<Settings_, Bool>, needsPermission: Bool) -> Binding<Bool> {

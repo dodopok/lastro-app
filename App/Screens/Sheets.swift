@@ -58,7 +58,7 @@ struct TransactionSheet: View {
             ForEach(options) { c in
                 Chip(title: store.name(c), on: c == t.category) {
                     guard c != t.category else { return }
-                    store.change("\(t.title): \(store.name(c))") { $0.recategorize(t.id, to: c, alsoSimilar: similar) }
+                    store.change("\(t.title): \(store.name(c))", action: .recategorize(id: t.id, category: c, similar: similar)) { d in d.preview(t.id) { $0.category = c } }
                 }
             }
         }
@@ -79,6 +79,16 @@ struct TransactionSheet: View {
 
     private func edit(_ id: String, _ message: String, _ body: @escaping (inout Tx) -> Void) {
         store.change(message) { d in if let i = d.transactions.firstIndex(where: { $0.id == id }) { body(&d.transactions[i]) } }
+    }
+}
+
+extension AppData {
+    /// Como o lançamento fica enquanto o servidor não responde. Uma pergunta respondida sai da fila na hora.
+    mutating func preview(_ id: String, _ edit: (inout Tx) -> Void) {
+        guard let i = transactions.firstIndex(where: { $0.id == id }) else { return }
+        transactions[i].question = nil
+        transactions[i].edited = true
+        edit(&transactions[i])
     }
 }
 
@@ -112,7 +122,7 @@ struct BillSheet: View {
             }
             Field(label: "Nome", text: $b.name, prompt: "Internet, aluguel, escola")
             if b.hasItems {
-                Text("O valor vem das compras: \(BRL.format(b.itemsDue(in: e.next.key))) em \(e.next.name).").font(.body(14)).foregroundStyle(Tone.soft)
+                Text("O valor vem das compras: \(BRL.format(e.amount(of: b, in: e.next))) em \(e.next.name).").font(.body(14)).foregroundStyle(Tone.soft)
             } else {
                 Field(label: "Valor em R$", text: $value, prompt: "0,00", keyboard: .decimalPad)
             }
@@ -384,9 +394,9 @@ struct IncomeSheet: View {
             i.extras[key] = .init(amount: x, reason: reason.isEmpty ? "extra" : reason)
         } else { i.extras[key] = nil }
         let income = i, isNews = before.map { $0.matchers != income.matchers || $0.varies != income.varies } ?? true
-        store.change(text) { d in
+        // Nome novo no extrato: o servidor procura o que já chegou desta entrada.
+        store.change(text, action: isNews ? .claim(incomeId: income.id) : nil) { d in
             if let k = d.incomes.firstIndex(where: { $0.id == income.id }) { d.incomes[k] = income } else { d.incomes.append(income) }
-            if isNews { d.claim(income) }
             if d.settings.anchorIncomeId == nil { d.settings.anchorIncomeId = income.id }
         }
         dismiss()
@@ -472,14 +482,16 @@ struct PartnerSheet: View {
             Field(label: "Nome completo no Pix", text: $matcher, prompt: "Como aparece no extrato")
             if bill == nil { Field(label: "Mesada por mês, em R$", text: $allowance, prompt: "Opcional", keyboard: .decimalPad) }
             Button("Salvar") {
-                store.change("\(name) salvo") { d in
-                    var p = d.partner ?? Partner(name: name)
-                    p.name = name.trimmingCharacters(in: .whitespaces)
-                    p.matchers = matcher.pieces
-                    if bill == nil, let m = BRL.parse(allowance), m.cents > 0 {
-                        let b = Bill(name: "Mesada: \(p.name)", category: .parceiro, amount: m, incomeId: d.settings.anchorIncomeId)
-                        d.bills.append(b)
-                        p.allowanceBillId = b.id
+                let who = name.trimmingCharacters(in: .whitespaces), clues = matcher.pieces
+                let money = bill == nil ? BRL.parse(allowance).flatMap { $0.cents > 0 ? $0 : nil } : nil
+                let new = money.map { Bill(name: "Mesada: \(who)", category: .parceiro, amount: $0, incomeId: store.data.settings.anchorIncomeId) }
+                store.change("\(who) salvo") { d in
+                    var p = d.partner ?? Partner(name: who)
+                    p.name = who
+                    p.matchers = clues
+                    if let new {
+                        d.bills.append(new)
+                        p.allowanceBillId = new.id
                     }
                     d.partner = p
                 }
@@ -514,6 +526,9 @@ struct ReceivedSheet: View {
     @State private var name = ""
     @State private var yesterday = false
     @State private var loaded = false
+    @State private var found: NotedAnswer.Noted?
+
+    private struct Ask: Equatable { var id: String?; var amount: Money; var day: Day }
 
     private var day: Day { yesterday ? store.today.adding(days: -1) : store.today }
     private var income: Income? { store.data.incomes.first { $0.id == id } }
@@ -528,7 +543,6 @@ struct ReceivedSheet: View {
     }
 
     var body: some View {
-        let found = amount.cents > 0 ? store.data.noted(incomeId: id, amount: amount, day: day) : nil
         SheetBody("Recebi", sub: "Anote o que já caiu na conta. Quando o banco mostrar, eu junto os dois.") {
             FormLabel("De onde veio")
             ScrollView(.horizontal) {
@@ -555,6 +569,7 @@ struct ReceivedSheet: View {
                 .disabled(amount.cents == 0 || found?.same == true)
         }
         .presentationDetents([.large])
+        .task(id: Ask(id: id, amount: amount, day: day)) { await check() }
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -562,8 +577,18 @@ struct ReceivedSheet: View {
         }
     }
 
-    private func note(_ n: AppData.Noted) -> String {
-        let t = n.transaction, what = "\(t.title), \(BRL.format(t.amount)) em \(t.day.long)."
+    /// Pergunta se isto já está anotado. Sem resposta, dá para anotar assim mesmo.
+    private func check() async {
+        found = nil
+        guard amount.cents > 0 else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, let n = try? await store.noted(incomeId: id, amount: amount, day: day), !Task.isCancelled else { return }
+        withAnimation(Motion.card) { found = n }
+    }
+
+    private func note(_ n: NotedAnswer.Noted) -> String {
+        guard let t = store.data.transactions.first(where: { $0.id == n.id }) else { return n.same ? "Já está anotado." : "Já tem um recebimento perto deste dia." }
+        let what = "\(t.title), \(BRL.format(t.amount)) em \(t.day.long)."
         return n.same ? "Já está anotado: \(what)" : "Já tem um recebimento perto deste dia: \(what) Só anote se for outro depósito."
     }
 
@@ -573,10 +598,8 @@ struct ReceivedSheet: View {
     }
 
     private func save() {
-        let value = amount, from = id, called = title, when = day
-        store.change("\(income?.name ?? (called.isEmpty ? "Recebimento" : called)): \(BRL.format(value))") {
-            $0.receive(value, incomeId: from, name: called, day: when, at: Date())
-        }
+        store.change("\(income?.name ?? (title.isEmpty ? "Recebimento" : title)): \(BRL.format(amount))",
+                     action: .receive(amount: amount, incomeId: id, name: title, day: day))
         dismiss()
     }
 }
