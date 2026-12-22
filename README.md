@@ -43,6 +43,12 @@ LASTRO_SECRET=$(openssl rand -hex 32) LASTRO_CODE=TESTE-1234 LASTRO_INSECURE=1 n
 `web/public/kit.js` repete as contas do `LastroKit`. `golden.json` guarda os resultados do Swift, e os testes conferem se os dois
 batem. Mudou uma conta num lado, mude no outro.
 
+## Pagar as contas
+
+No dia do salário, `#/pagar` mostra as contas dele uma por uma. Com a chave Pix guardada na conta, `web/public/pix.js` monta o copia
+e cola já com o valor do mês, no formato do Banco Central. O Lastro não move dinheiro: você cola no banco, confere o nome e confirma.
+"Já paguei" desconta do saldo na hora, e o banco confirma depois sem repetir.
+
 ## Como os gastos entram
 
 - **Na hora:** uma automação do Atalhos (iOS 27, gatilho Notificação) manda o aviso do banco para a ação "Anotar aviso do banco".

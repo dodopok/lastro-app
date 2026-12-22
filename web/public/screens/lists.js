@@ -1,6 +1,6 @@
 // Extrato e Contas.
-import { addDays, brl, brl0, counts, full, isFlexible, isOut, itemNumber, key, long, sum, CATEGORIES } from "../kit.js";
-import { S, catName, change, openSheet, partnerName, swap } from "../state.js";
+import { addDays, brl, brl0, counts, full, isFlexible, isOut, itemNumber, key, long, sum, toPay, CATEGORIES } from "../kit.js";
+import { S, catName, change, go, openSheet, partnerName, swap } from "../state.js";
 import { AddRow, Block, Chips, Icon, Lines, Segments, Tile, TxRow, html, useState } from "../ui.js";
 
 const FIXED = ["casa", "familia", "dividas", "parcelas", "igreja", "saude", "fatura"];
@@ -71,7 +71,8 @@ export function Bills() {
   return html`<div class="page"><header class="dark head"><div class="top" style=${{ padding: 0 }}><h1 class="t1" tabindex="-1">Contas</h1><button class="round" aria-label="Nova conta" onClick=${() => openSheet("conta")}><${Icon} name="mais" size="22" /></button></div>
       <p class="t2" style=${{ marginTop: "10px" }}>${count ? `${count === 1 ? "1 conta" : `${count} contas`}, ${brl0(all)}` : bills.length ? `Tudo pago em ${c.name}` : "Nenhuma conta ainda"}</p>
       <p class="soft" style=${{ margin: "4px 0 16px" }}>${isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois."}</p>
-      <div class="narrow"><${Segments} options=${[e.current.title, e.next.title]} selected=${isNext ? 1 : 0} onPick=${(i) => setPick(i === 1)} /></div></header>
+      <div class="narrow"><${Segments} options=${[e.current.title, e.next.title]} selected=${isNext ? 1 : 0} onPick=${(i) => setPick(i === 1)} /></div>
+      ${!isNext && toPay(e).now.length > 0 && html`<button class="big white narrow" style=${{ marginTop: "14px" }} onClick=${() => go("pagar")}><${Icon} name="copiar" />Pagar uma por uma</button>`}</header>
     <div class="grid">${late.length > 0 && html`<${Block} title=${`Ficou de ${old.cycle.name}`} note="O salário virou o mês antes de você pagar.">${late.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${old.cycle} />`)}<//>`}${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => e.payer(b, c)?.id === i.id)))}${group(null, open.filter((b) => !e.payer(b, c)))}
     ${done.length > 0 && html`<${Block} title="Já resolvidas">${done.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${c} />`)}<//>`}</div>
     <${Block} top="16"><${AddRow} title="Outra conta" onClick=${() => openSheet("conta")} /><//></div>`;
