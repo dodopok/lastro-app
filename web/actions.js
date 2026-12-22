@@ -1,5 +1,6 @@
 // O que o app do iPhone pede para mudar. O app diz o que a pessoa fez, e quem entende e grava é o servidor.
-import { Engine, addStatement, answer, claim, identify, newestFirst, noted, ofxBalance, parseCSV, parseItems, parseNotice, parseOFX, readData, receive, recategorize, setItems } from "./public/kit.js";
+import { Engine, addStatement, answer, claim, identify, newestFirst, noted, ofxBalance, parseDay, parseCSV, parseItems, parseNotice, parseOFX, pay, readData, receive, recategorize, setItems } from "./public/kit.js";
+import { WHAT, readPix, toCopy } from "./public/pix.js";
 
 /** Um pedido que não dá para atender. O texto vai para a pessoa. */
 export class Problem extends Error {}
@@ -60,6 +61,10 @@ export const ACTIONS = {
   },
   compras: (d, a) => { setItems(d, a.billId, Array.isArray(a.items) ? a.items : [], a.month); },
   recebi: (d, a) => { receive(d, { amount: a.amount, incomeId: a.incomeId, name: text(a.name), day: a.day }); },
+  pagar: (d, a) => {
+    if (!Number.isSafeInteger(a.amount) || a.amount <= 0 || !parseDay(a.day) || !/^\d{4}-\d{2}$/.test(a.month) || !d.bills.some((b) => b.id === a.billId)) throw new Problem("Não entendi esse pagamento.");
+    pay(d, { billId: a.billId, month: a.month, amount: a.amount, day: a.day });
+  },
   importar: (d, a) => {
     const f = readFile(text(a.text));
     if (f.kind !== "extrato") throw new Problem("Esse arquivo é do Lastro, não um extrato.");
@@ -84,6 +89,13 @@ export const QUESTIONS = {
   recebi: (d, a) => {
     const n = noted(d, a);
     return { noted: n && { id: n.t.id, same: n.same } };
+  },
+  /** O mesmo código com outro valor. Parte do código que está na tela, porque ele pode ser da fatura e não da chave guardada. */
+  pix: (d, a) => ({ code: (Number.isSafeInteger(a.amount) && a.amount > 0 && toCopy(text(a.code), { name: "", amount: a.amount })?.text) || null }),
+  /** Que chave ou código é este. Com dúvida entre CPF e celular, vêm as duas opções. */
+  chave: (d, a) => {
+    const p = readPix(text(a.text)), one = (x) => ({ kind: x.kind, name: x.name, save: x.save, what: WHAT[x.kind] ?? WHAT.chave });
+    return { options: !p ? [] : p.kind === "duvida" ? p.options.map(one) : [one(p)] };
   },
   aviso: (d, a) => {
     const n = parseNotice(text(a.text)), hit = n && identify(n.party);

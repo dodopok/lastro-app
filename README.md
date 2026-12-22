@@ -59,6 +59,7 @@ de exemplo do app: depois de mudar uma conta, rode `node tools/exemplo.js` em `w
 No dia do salário, `#/pagar` mostra as contas dele uma por uma. Com a chave Pix guardada na conta, `web/public/pix.js` monta o copia
 e cola já com o valor do mês, no formato do Banco Central. O Lastro não move dinheiro: você cola no banco, confere o nome e confirma.
 "Já paguei" desconta do saldo na hora, e o banco confirma depois sem repetir.
+No iPhone é a mesma tela, em Hoje e em Contas: a lista e os códigos vêm prontos na leitura (`pay`), então copiar funciona sem internet.
 
 Quando a fatura chega por e-mail, `#/faturas` monta um script do Google Apps Script para você colar na sua conta. Ele roda lá, de hora
 em hora, lê só os remetentes escolhidos e manda ao Lastro só o código, o valor, o vencimento, o remetente e o número da conta. O servidor

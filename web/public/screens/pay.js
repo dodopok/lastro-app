@@ -1,6 +1,6 @@
 // Pagar as contas: no dia do salário, uma por uma, com o Pix pronto para colar no banco.
 import { addDays, brl, brl0, cap, isByHand, long, pay, sum } from "../kit.js";
-import { readPix, toCopy } from "../pix.js";
+import { WHAT, readPix, toCopy } from "../pix.js";
 import { S, billOf, change, copy, go, openSheet, payables } from "../state.js";
 import { Loose } from "./mail.js";
 import { Block, Chips, Field, Hero, Icon, Lines, Meter, MoneyField, NavRow, Problem, Sheet, Tile, fieldText, html, money, useState } from "../ui.js";
@@ -55,8 +55,6 @@ export function Pay() {
       ${paid.length > 0 && html`<${Block} title="Já pagas">${paid.map((x) => html`<button class="row" key=${x.id} onClick=${() => (x.by ? openSheet("lancamento", x.by.id) : openSheet("conta", x.b.id))}><${Tile} icon="certo" /><${Lines} title=${x.b.name} sub=${!x.by ? "Você marcou como paga" : isByHand(x.by) ? "Espera o banco confirmar" : `Paga em ${long(x.by.day)}`} /><span class="amount off">${brl(x.amount)}</span></button>`)}<//>`}
       <${Block}><${NavRow} icon="fatura" title="Faturas por e-mail" sub=${S.server.mail ? "Ligado" : "Traga o código e o valor sozinho"} onClick=${() => go("faturas")} /><//></div></div></div>`;
 }
-
-const WHAT = { fixo: "Código fixo. Troco o valor pra você a cada mês.", chave: "Monto o copia e cola com o valor de cada mês.", fatura: "Este código é de uma fatura só. No mês que vem, precisa de outro.", boleto: "Código de barras de uma conta só. No mês que vem, precisa de outro." };
 
 /** Guarda a chave de quem recebe. Serve para todos os meses. */
 export function PixForm({ id }) {

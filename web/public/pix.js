@@ -109,3 +109,6 @@ export function toCopy(text, { name, amount }) {
   if (p.kind === "chave" || p.kind === "fixo") return { kind: p.kind, text: makeCode({ key: p.key, name: p.kind === "fixo" ? p.name : name, amount }), withAmount: amount > 0 };
   return { kind: p.kind, text: p.save, withAmount: false };
 }
+
+/** O que esperar de cada tipo guardado. */
+export const WHAT = { fixo: "Código fixo. Troco o valor pra você a cada mês.", chave: "Monto o copia e cola com o valor de cada mês.", fatura: "Este código é de uma fatura só. No mês que vem, precisa de outro.", boleto: "Código de barras de uma conta só. No mês que vem, precisa de outro." };

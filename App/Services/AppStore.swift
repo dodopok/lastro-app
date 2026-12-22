@@ -405,6 +405,17 @@ final class AppStore {
         return a.noted
     }
 
+    /// O mesmo Pix com outro valor.
+    func code(_ old: String, amount: Money) async throws -> String? {
+        let a: CodeAnswer = try await client().ask("pix", ["code": .string(old), "amount": .int(amount.cents)])
+        return a.code
+    }
+
+    func read(key text: String) async throws -> [KeyAnswer.Option] {
+        let a: KeyAnswer = try await client().ask("chave", ["text": .string(text)])
+        return a.options
+    }
+
     func read(notice text: String) async throws -> NoticeAnswer.Notice? {
         let a: NoticeAnswer = try await client().ask("aviso", ["text": .string(text)])
         return a.notice

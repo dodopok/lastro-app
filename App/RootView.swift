@@ -91,6 +91,7 @@ extension View {
             case .bancos: BanksScreen()
             case .conectar: ConnectScreen()
             case .web: WebScreen()
+            case .pagar: PayScreen()
             }
         }
     }
@@ -228,6 +229,7 @@ enum DebugStart {
         case "bancos": router.go(.bancos)
         case "conectar": router.go(.conectar)
         case "web": router.go(.web)
+        case "pagar": router.go(.pagar)
         default: break
         }
     }

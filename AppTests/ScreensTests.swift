@@ -21,7 +21,7 @@ final class ScreensTests: XCTestCase {
 
     func testFotos() {
         let screens = ["hoje", "extrato", "contas", "mes", "mes-que-vem", "conferir", "preparar", "conselhos", "comprar", "entradas", "parceiro",
-                       "cartoes", "cartao", "limites", "ajustes", "avisos", "bancos", "conectar", "web"]
+                       "cartoes", "cartao", "limites", "ajustes", "avisos", "bancos", "conectar", "web", "pagar"]
         for s in screens {
             let app = launch(["-tela", s])
             XCTAssert(app.wait(for: .runningForeground, timeout: 20), s)
