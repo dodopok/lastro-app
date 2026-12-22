@@ -72,7 +72,7 @@ export function notesFor(e, hour) {
     const got = e.data.transactions.filter((t) => t.incomeId === i.id && !t.ignored && t.day === e.today);
     if (!got.length) continue;
     const mine = e.open(e.current).filter((b) => e.payer(b, e.current)?.id === i.id), owed = sum(mine, (b) => e.billAmount(b, e.current));
-    add(`caiu-${i.id}-${e.today}`, `${i.name} caiu: ${brl0(sum(got, (t) => t.amount))}`, owed > 0 ? `Separe ${brl0(owed)} pras contas desta entrada antes de gastar.` : "Já entrou no plano do mês.", owed > 0 ? "contas" : "hoje");
+    add(`caiu-${i.id}-${e.today}`, `${i.name} caiu: ${brl0(sum(got, (t) => t.amount))}`, owed > 0 ? `Separe ${brl0(owed)} pras contas desta entrada antes de gastar. Toque pra pagar uma por uma.` : "Já entrou no plano do mês.", owed > 0 ? "pagar" : "hoje");
   }
   for (const a of e.alerts) {
     if (a.kind === "late") add(`${a.id}-${Math.trunc(-a.days / 7)}`, a.title, a.body, "hoje");

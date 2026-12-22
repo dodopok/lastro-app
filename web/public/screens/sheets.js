@@ -1,5 +1,7 @@
 // As folhas que abrem por cima: lançamento, conta, entrada, cartão, par, dinheiro, arquivo e confirmações.
-import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, shiftKey, stamp } from "../kit.js";
+import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, shiftKey, stamp, toPay } from "../kit.js";
+import { readPix, toCopy } from "../pix.js";
+import { PixForm } from "./pay.js";
 import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, say } from "../state.js";
 import { BigMoney, CategoryChips, Chip, Chips, DayPicker, Field, Icon, MoneyField, Problem, RulePicker, Sheet, Switch, SwitchRow, Tip, fieldText, html, money, pieces, useState } from "../ui.js";
 
@@ -44,11 +46,15 @@ function BillForm({ id }) {
   const status = !s ? "Entra no plano de todo mês." : s.kind === "paid" ? s.day ? `Paga em ${long(s.day)}: ${brl(s.amount)}` : `Você marcou como paga em ${c.name}` : `${s.kind === "skipped" ? "Pulada" : "Em aberto"} em ${c.name}`;
   return html`<${Sheet} title=${saved?.name ?? "Nova conta"} sub=${status}>${(close) => {
     const mark = (m, text) => { change(text, (d) => { d.bills.find((x) => x.id === id).marks[c.key] = m; }); close(); };
-    return html`${s?.kind === "open" && html`<div class="stack"><div class="two">${saved.pix && html`<button class="big" onClick=${() => { copy(saved.pix, "Pix copiado"); close(); }}><${Icon} name="copiar" />Copiar Pix</button>`}
+    return html`${s?.kind === "open" && html`<div class="stack"><div class="two">${saved.pix && html`<button class="big" onClick=${() => {
+          const code = toCopy(saved.pix, { name: saved.name, amount: e.billAmount(saved, c) });
+          copy(code?.text ?? saved.pix, code?.withAmount ? `Pix de ${brl(e.billAmount(saved, c))} copiado` : "Pix copiado");
+          close();
+        }}><${Icon} name="copiar" />Copiar Pix</button>`}
         <button class=${`big${saved.pix ? " quiet" : ""}`} onClick=${() => mark("paid", `${saved.name}: paga`)}>Já paguei</button></div><button class="big plain" onClick=${() => mark("skipped", `${saved.name} pulada em ${c.name}`)}>Pular em ${c.name}</button></div>`}
       <${Form} disabled=${!b.name.trim() || amount === null} onSave=${() => {
         const { value, left, hint, ...rest } = b, debt = b.category === "dividas" ? money(left) : null;
-        change(`${b.name.trim()}: ${brl(amount)}`, (d) => put(d.bills, tidy({ ...rest, name: b.name.trim(), amount, debtLeft: debt || null, matchers: pieces(hint), pix: b.pix.trim() || null })));
+        change(`${b.name.trim()}: ${brl(amount)}`, (d) => put(d.bills, tidy({ ...rest, name: b.name.trim(), amount, debtLeft: debt || null, matchers: pieces(hint), pix: readPix(b.pix)?.save ?? (b.pix.trim() || null) })));
         close();
       }}><${Field} label="Nome" placeholder="Internet, aluguel, escola" value=${b.name} onInput=${set("name")} />${b.items?.length ? html`<p class="small soft">${`O valor vem das compras: ${brl(itemsDue(b, S.engine.next.key))} em ${S.engine.next.name}.`}</p>` : html`<${MoneyField} label="Valor em R$" value=${b.value} onInput=${set("value")} />`}
         ${S.data.incomes.length > 0 && html`<${Label}>Pagar com qual salário<//><${Chips} list=${S.data.incomes.filter((i) => i.id === b.incomeId || isActive(i, e.next.key)).map((i) => [i.id, i.name])} value=${b.incomeId} onPick=${(i) => set("incomeId")(i === b.incomeId ? null : i)} />`}
@@ -232,6 +238,8 @@ function Received() {
     ${found && html`<${Tip}><p>${`${found.same ? "Já está anotado" : "Já tem um recebimento perto deste dia"}: ${found.t.title}, ${brl(found.t.amount)} em ${long(found.t.day)}.${found.same ? "" : " Só anote se for outro depósito."}`}</p><//>`}
     <button class="big" disabled=${!amount || found?.same} onClick=${() => {
       change(`${income?.name ?? (name.trim() || "Recebimento")}: ${brl(amount)}`, (d) => { receive(d, { amount, incomeId: id, name: name.trim(), day }); });
+      // Salário na conta: a hora de pagar é agora, antes de gastar.
+      if (income && toPay(S.engine).now.length) go("pagar");
       close();
     }}>${found && !found.same ? "Anotar mais um" : "Anotar"}</button>`}<//>`;
 }
@@ -266,6 +274,6 @@ function Confirm({ id: c }) {
       <button class=${`big${c.calm ? "" : " danger"}`} style=${c.calm ? null : { background: "var(--red-soft)", color: "var(--red-ink)", minHeight: "56px" }} disabled=${busy || c.password && !password}>${c.action}</button><button type="button" class="big plain" onClick=${close}>Cancelar</button></form>`}<//>`;
 }
 
-const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, recebi: Received, arquivo: Statement, confirmar: Confirm };
+const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, recebi: Received, pix: PixForm, arquivo: Statement, confirmar: Confirm };
 const sheetKey = ({ kind, id }) => (id && typeof id === "object" ? `${kind}:${id.id ?? id.item ?? `novo ${id.replaces ?? id.name ?? id.bill}`}` : `${kind}:${id}`);
 export const Sheets = () => S.sheet && html`<${KINDS[S.sheet.kind]} key=${sheetKey(S.sheet)} id=${S.sheet.id} />`;

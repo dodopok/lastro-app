@@ -1,5 +1,5 @@
 // Hoje, Conselhos e Posso comprar?
-import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short } from "../kit.js";
+import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short, sum, toPay } from "../kit.js";
 import { S, billOf, change, go, incomeOf, limit, openSheet } from "../state.js";
 import { BigMoney, Block, CategoryRow, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, Strip, html, useState } from "../ui.js";
 
@@ -25,7 +25,7 @@ function Alert({ a }) {
 }
 
 export function Today() {
-  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), broken = S.data.items.find((i) => BROKEN.includes(i.status));
+  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), { now } = toPay(e), broken = S.data.items.find((i) => BROKEN.includes(i.status));
   return html`<div class="page">
     <header class="dark head">
       <div class="top" style=${{ padding: 0 }}><p class="strong">${cap(full(e.today))}</p><button class="round" aria-label="Ajustes" onClick=${() => go("ajustes")}><${Icon} name="ajustes" /></button></div>
@@ -38,6 +38,7 @@ export function Today() {
       </div>
     </header>
     ${broken && html`<${Band} title=${`${broken.name} parou de atualizar`} sub="Entre no Meu Pluggy e autorize de novo" onClick=${() => go("bancos")} />`}
+    ${now.length > 0 && html`<${Band} title=${now.length === 1 ? "1 conta pra pagar" : `${now.length} contas pra pagar`} sub=${`${brl0(sum(now, (x) => x.amount))}. Eu copio o Pix de cada uma`} onClick=${() => go("pagar")} />`}
     ${n > 0 ? html`<${Band} title=${n === 1 ? "1 coisa pra conferir" : `${n} coisas pra conferir`} sub=${`Os outros ${e.understood} lançamentos já entendi`} onClick=${() => go("conferir")} />`
       : S.data.transactions.length > 0 && html`<p class="band calm" style=${{ justifyContent: "flex-start", fontWeight: 600 }}><${Icon} name="certo" />Tudo conferido com o banco</p>`}
     ${e.alerts.length > 0 && html`<${Block} title="Pra resolver" top="20"><div class="alerts">${e.alerts.map((a) => html`<${Alert} key=${a.id} a=${a} />`)}</div><//>`}
