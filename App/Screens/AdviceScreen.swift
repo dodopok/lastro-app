@@ -101,9 +101,9 @@ struct AdviceScreen: View {
 
     /// Guardar da sobra do próximo mês ou gastar menos, com os limites já calculados.
     @ViewBuilder
-    private func gap(_ reserve: Money?, _ limits: [Category: Money]?) -> some View {
+    private func gap(_ reserve: Money?, _ limits: [Cat: Money]?) -> some View {
         let e = store.engine, next = e.next, kept = store.data.plans[next.key]?.reserve ?? .zero
-        let cuts = Category.flexible.filter { c in limits.map { ($0[c] ?? .zero) < now(c) } ?? false }
+        let cuts = Cat.flexible.filter { c in limits.map { ($0[c] ?? .zero) < now(c) } ?? false }
         if let reserve {
             if kept >= reserve { done("\(BRL.rounded(kept)) já estão na reserva de \(next.name)") } else {
                 Button("Guardar \(BRL.rounded(reserve)) de \(next.name)") {
@@ -135,7 +135,7 @@ struct AdviceScreen: View {
         }
     }
 
-    private func now(_ c: Category) -> Money { store.engine.limitsTotal.cents > 0 ? store.data.limit(c) : store.engine.average(c) }
+    private func now(_ c: Cat) -> Money { store.engine.limitsTotal.cents > 0 ? store.data.limit(c) : store.engine.average(c) }
 
     private func done(_ t: String) -> some View {
         Label(t, systemImage: "checkmark").font(.body(16, .semibold)).foregroundStyle(Tone.green).transition(.scale.combined(with: .opacity))
