@@ -63,6 +63,7 @@ targets:
               public.filename-extension: [ofx]
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1" # aqui também: o XcodeGen põe "1,2" em cada alvo
         PRODUCT_BUNDLE_IDENTIFIER: dev.dodopok.lastro
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
