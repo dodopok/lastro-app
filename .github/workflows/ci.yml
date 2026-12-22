@@ -13,6 +13,18 @@ permissions:
   contents: read
 
 jobs:
+  web:
+    name: Servidor e versão web
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+        working-directory: web
+
   regras:
     name: Contas do app
     runs-on: xcode-27

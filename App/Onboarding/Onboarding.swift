@@ -7,10 +7,12 @@ struct Onboarding: View {
 
     @Environment(AppStore.self) private var store
     @Environment(Lock.self) private var lock
+    @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var step = Step.welcome
     @State private var forward = true
     @State private var picking = false
+    @State private var entering = false
     @State private var file: IncomingFile?
     @State private var problem: String?
 
@@ -31,6 +33,7 @@ struct Onboarding: View {
         .sensoryFeedback(.impact(weight: .light), trigger: step)
         .importer($picking, into: $file, store: store)
         .onChange(of: file?.id) { take() }
+        .sheet(isPresented: $entering) { WebEntry { entered() }.presentationDetents([.large]) }
         .onChange(of: store.data.incomes.count) { old, new in
             // O arquivo também pode chegar por "Abrir com".
             if step == .welcome, old == 0, new > 0 { move(.salary) }
@@ -65,7 +68,7 @@ struct Onboarding: View {
     @ViewBuilder
     private var screen: some View {
         switch step {
-        case .welcome: Welcome(open: { picking = true }, blank: { move(.salary) }, demo: { store.useDemo() })
+        case .welcome: Welcome(open: { picking = true }, web: { entering = true }, blank: { move(.salary) }, demo: { store.useDemo() })
         case .salary: OnSalary { move(.bills) }
         case .bills: OnBills { move(.daily) }
         case .daily: OnDaily { move(.notices) }
@@ -96,6 +99,17 @@ struct Onboarding: View {
         }
     }
 
+    /// Quem já montou tudo na web cai direto no app, e só falta ligar os avisos deste iPhone.
+    private func entered() {
+        entering = false
+        if store.data.settings.onboarded {
+            router.home()
+            router.go(.avisos)
+        } else if step == .welcome {
+            move(.salary)
+        }
+    }
+
     private func finish(_ useLock: Bool) {
         if useLock { Task { await lock.unlock() } }
         store.change {
@@ -109,6 +123,7 @@ struct Onboarding: View {
 
 private struct Welcome: View {
     var open: () -> Void
+    var web: () -> Void
     var blank: () -> Void
     var demo: () -> Void
     @State private var day = 0
@@ -140,6 +155,7 @@ private struct Welcome: View {
             .offset(y: shown || still ? 0 : 16)
             VStack(spacing: 6) {
                 Button("Abrir meu arquivo de início", action: open).buttonStyle(.big(.orange))
+                Button("Já uso na web", action: web).buttonStyle(WelcomeQuiet())
                 Button("Começar do zero", action: blank).buttonStyle(WelcomeQuiet())
                 Button("Ver com dados de exemplo", action: demo).buttonStyle(WelcomeQuiet())
             }

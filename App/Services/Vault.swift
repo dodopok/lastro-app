@@ -2,7 +2,7 @@ import Foundation
 import LastroKit
 import Security
 
-/// O arquivo com tudo que o app sabe. Fica só neste iPhone, fora do backup em claro.
+/// O arquivo com tudo que o app sabe, protegido pelo iPhone. Com a versão web ligada, há uma cópia no servidor.
 actor Vault {
     static let shared = Vault()
 
@@ -46,31 +46,34 @@ struct PluggyKeys: Codable, Equatable, Sendable {
     var items: [String]
 }
 
+/// O que fica nas Chaves do iPhone: os códigos do Meu Pluggy e a entrada na versão web.
 enum Keychain {
-    private static let base: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "dev.dodopok.lastro",
-        kSecAttrAccount as String: "meu-pluggy",
-    ]
+    enum Slot: String { case pluggy = "meu-pluggy", server = "servidor" }
 
-    static func read() -> PluggyKeys? {
-        var q = base
+    private static func base(_ slot: Slot) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.dodopok.lastro", kSecAttrAccount as String: slot.rawValue]
+    }
+
+    private static func get<T: Decodable>(_ slot: Slot, _ type: T.Type) -> T? {
+        var q = base(slot)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return try? JSONDecoder().decode(PluggyKeys.self, from: d)
+        return try? JSONDecoder().decode(type, from: d)
     }
 
     @discardableResult
-    static func write(_ keys: PluggyKeys) -> Bool {
-        guard let d = try? JSONEncoder().encode(keys) else { return false }
-        delete()
-        var q = base
+    static func write<T: Encodable>(_ value: T, _ slot: Slot = .pluggy) -> Bool {
+        guard let d = try? JSONEncoder().encode(value) else { return false }
+        delete(slot)
+        var q = base(slot)
         q[kSecValueData as String] = d
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
-    static func delete() { SecItemDelete(base as CFDictionary) }
+    static func read() -> PluggyKeys? { get(.pluggy, PluggyKeys.self) }
+    static func server() -> ServerKey? { get(.server, ServerKey.self) }
+    static func delete(_ slot: Slot = .pluggy) { SecItemDelete(base(slot) as CFDictionary) }
 }

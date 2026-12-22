@@ -1,0 +1,139 @@
+import LastroKit
+import SwiftUI
+
+/// Liga este iPhone à versão web. Os dois passam a mostrar a mesma coisa.
+struct WebScreen: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var leaving = false
+    @State private var again = false
+
+    var body: some View {
+        Page("Versão web") {
+            if let server = store.server, !again {
+                Lead("O que você muda num lugar aparece no outro.")
+                Block("Onde está", top: 24) {
+                    Row {
+                        IconTile(symbol: "laptopcomputer.and.iphone")
+                        TwoLines(title: server.host, sub: store.serverError ?? "Ligada", subColor: store.serverError == nil ? Tone.green : Tone.red)
+                    }
+                    NavRow(title: "Abrir no navegador", sub: "Entre com a mesma senha", symbol: "safari") { if let u = URL(string: server.address) { openURL(u) } }
+                }
+                Block(top: 20) {
+                    if store.serverError != nil {
+                        Button("Entrar de novo") { withAnimation(Motion.card) { again = true } }.buttonStyle(.big(height: 50)).padding(.bottom, 10)
+                    }
+                    Button("Usar só neste iPhone") { leaving = true }.buttonStyle(.big(.danger, height: 48))
+                }
+            } else {
+                Lead("Abra o Lastro no computador com os mesmos dados. Entre com o endereço e a senha que você criou lá.")
+                WebForm(address: store.server?.address ?? "") {
+                    withAnimation(Motion.card) { again = false }
+                    store.say("Versão web ligada")
+                }
+                .padding(.horizontal, 20).padding(.top, 24)
+            }
+        }
+        .confirmationDialog("Usar só neste iPhone?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Usar só aqui", role: .destructive) { withAnimation(Motion.card) { store.leaveServer() } }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Os dados ficam nos dois lugares, mas param de andar juntos.\(store.hasKeys ? " Os bancos continuam ligados só na versão web." : "")")
+        }
+    }
+}
+
+/// A mesma entrada, por cima da tela de boas-vindas.
+struct WebEntry: View {
+    var done: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Entrar na versão web").font(.display(28)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
+                Text("Seus dados vêm pra cá e os dois andam juntos.").font(.body(17)).foregroundStyle(Tone.soft)
+                WebForm(address: "", done: done).padding(.top, 14)
+                Button("Agora não") { dismiss() }.buttonStyle(.big(.plain, height: 48))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 32)
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background { Tone.ground.ignoresSafeArea() }
+    }
+}
+
+struct WebForm: View {
+    @State var address: String
+    var done: () -> Void
+    @Environment(AppStore.self) private var store
+    @State private var password = ""
+    @State private var busy = false
+    @State private var problem: String?
+    @State private var choice: Choice?
+
+    private struct Choice: Identifiable {
+        let id = UUID()
+        var web: AppData
+        var rev: Int
+        var key: ServerKey
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Field(label: "Endereço", text: $address, prompt: "https://…", keyboard: .URL, mono: true)
+            Field(label: "Senha", text: $password, prompt: "A da versão web", mono: true, secret: true)
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle").font(.body(15, .semibold)).foregroundStyle(Tone.red).transition(.opacity)
+            }
+            Button { enter() } label: {
+                HStack(spacing: 10) {
+                    if busy { ProgressView().tint(.white) }
+                    Text(busy ? "Entrando…" : "Entrar")
+                }
+            }
+            .buttonStyle(.big())
+            .disabled(address.isEmpty || password.isEmpty || busy)
+            Text("A senha não fica guardada. O iPhone guarda nas Chaves só a entrada deste aparelho, que você pode cortar pela web.")
+                .font(.body(14)).foregroundStyle(Tone.muted).lineSpacing(3)
+        }
+        .sensoryFeedback(.error, trigger: problem) { $1 != nil }
+        .confirmationDialog("Qual dos dois vale?", isPresented: Binding(get: { choice != nil }, set: { if !$0 { choice = nil } }), titleVisibility: .visible, presenting: choice) { c in
+            Button("Usar os dados da web") { run { await store.take(c.web, rev: c.rev, key: c.key) } }
+            Button("Usar os deste iPhone", role: .destructive) { run { await store.send(rev: c.rev, key: c.key) } }
+            Button("Cancelar", role: .cancel) { store.giveUp(c.key) }
+        } message: { c in
+            Text("A web tem \(c.web.transactions.count) lançamentos e este iPhone tem \(store.data.transactions.count). O outro lado é trocado.")
+        }
+    }
+
+    private func enter() {
+        busy = true
+        withAnimation { problem = nil }
+        Task {
+            defer { busy = false }
+            do {
+                switch try await store.enterServer(address, password: password) {
+                case .done: finish()
+                case .choose(let web, let rev, let key): choice = Choice(web: web, rev: rev, key: key)
+                }
+            } catch { withAnimation { problem = error.localizedDescription } }
+        }
+    }
+
+    private func run(_ body: @escaping () async -> Void) {
+        busy = true
+        Task {
+            await body()
+            busy = false
+            finish()
+        }
+    }
+
+    private func finish() {
+        password = ""
+        done()
+    }
+}

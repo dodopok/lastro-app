@@ -52,6 +52,7 @@ struct SettingsScreen: View {
                 SwitchRow(title: "Avisar perto do limite", sub: "Quando uma categoria passar de 80%", on: setting(\.limitAlert, needsPermission: true))
             }
             Block("App") {
+                NavRow(title: "Versão web", sub: store.server.map { store.serverError ?? "Ligada a \($0.host)" } ?? "Os mesmos dados no computador", symbol: "laptopcomputer.and.iphone") { router.go(.web) }
                 SwitchRow(title: "Face ID ao abrir", sub: "Esconde os valores na troca de apps", on: Binding(get: { d.settings.lock }, set: { on in
                     Task { if await Lock.confirm("Mudar o Face ID do Lastro") { store.change { $0.settings.lock = on } } }
                 }))
@@ -61,7 +62,8 @@ struct SettingsScreen: View {
                 }
                 action("Apagar tudo e recomeçar", "trash", danger: true) { erasing = true }
             }
-            Text("Seus dados ficam só neste iPhone. O Lastro não tem servidor. Exporte de vez em quando pra ter uma cópia.")
+            Text(store.server == nil ? "Seus dados ficam só neste iPhone. Exporte de vez em quando pra ter uma cópia."
+                : "Seus dados ficam neste iPhone e no seu servidor da versão web, criptografados.")
                 .font(.body(14)).foregroundStyle(Tone.muted).lineSpacing(3).padding(.horizontal, 20).padding(.top, 20)
         }
         .importer($picking, into: $file, store: store)
@@ -70,7 +72,8 @@ struct SettingsScreen: View {
         .confirmationDialog("Apagar tudo?", isPresented: $erasing, titleVisibility: .visible) {
             Button("Apagar tudo", role: .destructive) { erase() }
             Button("Cancelar", role: .cancel) {}
-        } message: { Text("Lançamentos, contas, limites e os códigos do Meu Pluggy saem deste iPhone. Não dá pra desfazer. Exporte antes se quiser guardar.") }
+        } message: { Text(store.server == nil ? "Lançamentos, contas, limites e os códigos do Meu Pluggy saem deste iPhone. Não dá pra desfazer. Exporte antes se quiser guardar."
+            : "Tudo sai deste iPhone. O que está na versão web continua lá, e você pode entrar de novo quando quiser.") }
     }
 
     private func erase() {

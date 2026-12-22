@@ -1,6 +1,7 @@
 import BackgroundTasks
 import LastroKit
 import SwiftUI
+import UIKit
 
 // `Category` e `Transaction` também existem no iOS. Aqui são sempre os do Lastro.
 typealias Cat = LastroKit.Category
@@ -32,6 +33,7 @@ struct LastroApp: App {
             case .background:
                 lock.close()
                 Self.schedule()
+                sendBeforeSleep()
             default: break
             }
         }
@@ -42,10 +44,27 @@ struct LastroApp: App {
         }
     }
 
+    /// Uma mudança feita segundos antes de sair do app ainda chega à versão web.
+    private func sendBeforeSleep() {
+        guard store.server != nil else { return }
+        let app = UIApplication.shared
+        var id = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard id != .invalid else { return }
+            app.endBackgroundTask(id)
+            id = .invalid
+        }
+        id = app.beginBackgroundTask { end() }
+        Task {
+            await store.flush()
+            end()
+        }
+    }
+
     /// O Meu Pluggy atualiza uma vez por dia. Quatro olhadas pegam a novidade no mesmo dia.
     @MainActor
     static func schedule() {
-        guard AppStore.shared.hasKeys else { return }
+        guard AppStore.shared.hasKeys || AppStore.shared.server != nil else { return }
         let r = BGAppRefreshTaskRequest(identifier: syncTask)
         r.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
         try? BGTaskScheduler.shared.submit(r)

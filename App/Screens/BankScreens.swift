@@ -291,7 +291,7 @@ struct PluggyForm: View {
             }
             .buttonStyle(.big())
             .disabled(!ready || busy)
-            Text("Os códigos ficam guardados nas Chaves deste iPhone. O Lastro só lê: não vê sua senha e não move dinheiro.")
+            Text("Os códigos ficam \(store.server == nil ? "nas Chaves deste iPhone" : "no seu servidor da versão web, criptografados"). O Lastro só lê: não vê sua senha e não move dinheiro.")
                 .font(.body(14)).foregroundStyle(Tone.muted).lineSpacing(3)
         }
         .onAppear {

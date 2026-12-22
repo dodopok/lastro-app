@@ -5,7 +5,7 @@ import SwiftUI
 enum AppTab: Hashable { case hoje, extrato, contas, mes }
 
 enum Route: Hashable {
-    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar
+    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web
     case cartao(String)
 }
 
