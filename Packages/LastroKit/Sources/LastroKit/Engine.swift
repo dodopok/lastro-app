@@ -55,32 +55,45 @@ public struct Engine: Sendable {
         cycles[...currentIndex].filter { c in c == current || byCycle[c.key] != nil }
     }
 
+    /// Cada mês leva o nome de quando cai a maior parte dos dias: salário do fim de dezembro abre janeiro.
     static func makeCycles(_ data: AppData, today: Day) -> [Cycle] {
-        let anchor = data.incomes.first { $0.id == data.settings.anchorIncomeId } ?? data.incomes.first
-        let rule = anchor?.rule ?? .day(1)
-        let received = data.transactions.filter { $0.incomeId != nil && $0.incomeId == anchor?.id && !$0.ignored }.map(\.day)
-        // De 14 meses atrás a 14 meses à frente.
-        var starts: [(Day, Bool)] = []
-        for offset in -14...14 {
-            let base = Day(today.year, today.month, 1).adding(months: offset)
-            let predicted = rule.date(year: base.year, month: base.month)
-            if let real = received.filter({ abs($0.days(until: predicted)) <= 9 }).min(by: {
-                abs($0.days(until: predicted)) < abs($1.days(until: predicted))
-            }) {
-                starts.append((real, true))
-            } else if predicted <= today, today.days(until: predicted) > -4, !received.isEmpty {
+        let main = data.incomes.first { $0.id == data.settings.anchorIncomeId } ?? data.incomes.first
+        let received = Dictionary(grouping: data.transactions.filter { $0.incomeId != nil && !$0.ignored }, by: { $0.incomeId ?? "" })
+            .mapValues { $0.map(\.day) }
+        let now = MonthKey.index("\(today.year)-\(Day.pad(today.month))")
+        var starts: [(day: Day, real: Bool, month: Int)] = []
+        for month in (now - 14)...(now + 15) {
+            let key = MonthKey.make(month)
+            // Sem ninguém no lugar de quem saiu, a maior entrada daquele mês abre o mês.
+            let anchor = main.flatMap { data.standIn(for: $0.id, in: key) ?? Engine.largest(data, in: key) ?? $0 }
+            let rule = anchor?.rule ?? .day(1)
+            let early = switch rule {
+            case .businessDay: false
+            case .businessDayFromEnd: true
+            case .day(let n): n > 15
+            }
+            let base = month - (early ? 1 : 0)
+            let predicted = rule.date(year: base / 12, month: base % 12 + 1)
+            let days = anchor.flatMap { received[$0.id] } ?? []
+            func far(_ d: Day) -> Int { abs(d.days(until: predicted)) }
+            if let real = days.filter({ far($0) <= 9 }).min(by: { far($0) < far($1) }) {
+                starts.append((real, true, month))
+            } else if predicted <= today, today.days(until: predicted) > -4, !days.isEmpty {
                 // Atrasou: o mês só vira quando o dinheiro cai, com até 3 dias de tolerância.
-                starts.append((today.adding(days: 1), false))
+                starts.append((today.adding(days: 1), false, month))
             } else {
-                starts.append((predicted, false))
+                starts.append((predicted, false, month))
             }
         }
         return zip(starts, starts.dropFirst()).compactMap { a, b in
-            guard a.0 < b.0 else { return nil }
-            let end = b.0.adding(days: -1)
-            let mid = a.0.adding(days: a.0.days(until: end) / 2)
-            return Cycle(start: a.0, end: end, key: "\(mid.year)-\(Day.pad(mid.month))", year: mid.year, month: mid.month, received: a.1)
+            guard a.day < b.day else { return nil }
+            return Cycle(start: a.day, end: b.day.adding(days: -1), key: MonthKey.make(a.month), year: a.month / 12, month: a.month % 12 + 1, received: a.real)
         }
+    }
+
+    private static func largest(_ data: AppData, in month: String) -> Income? {
+        data.incomes.filter { $0.enabled && !$0.varies && $0.isActive(month) }
+            .reduce(nil) { best, i in best.map { i.amount(at: month) > $0.amount(at: month) ? i : $0 } ?? i }
     }
 
     // MARK: Lançamentos
@@ -155,17 +168,29 @@ public struct Engine: Sendable {
         let paid = transactions(in: c).filter { $0.billId == b.id && !$0.ignored && $0.isOut }
         if !paid.isEmpty { return .paid(paid.sum(\.spent), paid.map(\.day).max()) }
         switch b.marks[c.key] {
-        case .paid: return .paid(b.amount, nil)
+        case .paid: return .paid(amount(of: b, in: c), nil)
         case .skipped: return .skipped
         case nil: return .open
         }
     }
 
-    public func open(in c: Cycle) -> [Bill] { data.bills.filter { state(of: $0, in: c) == .open } }
-    public var billsTotal: Money { data.bills.sum(\.amount) }
+    /// As contas do mês. Uma dívida em parcelas some no mês em que não vence nada.
+    public func bills(in c: Cycle) -> [Bill] {
+        data.bills.filter { b in
+            guard b.hasItems, b.itemsDue(in: c.key).cents == 0 else { return true }
+            if case .paid = state(of: b, in: c) { return true }
+            return false
+        }
+    }
+
+    public func open(in c: Cycle) -> [Bill] { bills(in: c).filter { state(of: $0, in: c) == .open } }
+
+    /// Quem paga a conta naquele mês, já contando troca de emprego.
+    public func payer(of b: Bill, in c: Cycle) -> Income? { b.incomeId.flatMap { data.standIn(for: $0, in: c.key) } }
 
     /// O valor da conta no mês, já com o desconto da mesada.
     public func amount(of b: Bill, in c: Cycle) -> Money {
+        if b.hasItems { return b.itemsDue(in: c.key) }
         guard let p = data.partner, p.discountOverflow, b.id == p.allowanceBillId, c == next else { return b.amount }
         return max(.zero, b.amount - allowanceOverflow(in: current))
     }
@@ -180,7 +205,42 @@ public struct Engine: Sendable {
 
     // MARK: Entradas
 
-    public func amount(of i: Income, in c: Cycle) -> Money { i.amount + (i.extras[c.key]?.amount ?? .zero) }
+    /// Entrada que varia só conta depois que cai.
+    public func amount(of i: Income, in c: Cycle) -> Money {
+        if i.varies { return received(i, in: c) }
+        return i.isActive(c.key) ? i.amount(at: c.key) + (i.extras[c.key]?.amount ?? .zero) : .zero
+    }
+
+    /// O valor mais recente, quando os dois últimos recebimentos vieram diferentes do plano, para o mesmo lado.
+    public func drift(of i: Income) -> Money? {
+        // Um aumento já marcado para o mês que vem não é engano.
+        guard i.enabled, !i.varies, i.isActive(next.key), i.amount(at: next.key) == i.amount(at: current.key) else { return nil }
+        let seen = withData.suffix(3).filter { received(i, in: $0).cents > 0 && i.isActive($0.key) }.suffix(2)
+        guard seen.count == 2 else { return nil }
+        let got = seen.map { received(i, in: $0) - (i.extras[$0.key]?.amount ?? .zero) }, plan = i.amount(at: next.key).cents
+        let off = got.map { ($0.cents - plan) * 100 }
+        return off.allSatisfy { $0 > plan * 3 } || off.allSatisfy { $0 < -plan * 3 } ? got.last : nil
+    }
+
+    public struct Sender: Identifiable, Equatable, Sendable {
+        public var pattern: String
+        public var list: [Transaction]
+        public var total: Money { list.sum(\.amount) }
+        public var id: String { pattern }
+    }
+
+    /// Quem já mandou dinheiro mais de uma vez e ainda não é uma entrada.
+    public var unclaimed: [Sender] {
+        let known = data.settings.ownMatchers + (data.partner?.matchers ?? []) + ["REND PAGO APLIC", "RENDIMENTOS", "COFRINHO"]
+        var by: [String: [Transaction]] = [:]
+        for t in data.transactions where !t.isOut && t.cardId == nil && t.incomeId == nil && t.refundPairId == nil && !t.ignored {
+            guard t.category == .renda || t.category == .proprias, !Norm.matches(t.raw, known) else { continue }
+            let k = Norm.key(Merchants.clean(t.raw))
+            if k.count >= 3, !known.contains(where: { Norm.key($0).contains(k) }) { by[k, default: []].append(t) }
+        }
+        return by.map { Sender(pattern: $0.key, list: $0.value) }.filter { $0.list.count > 1 && $0.total.cents >= 50_000 }
+            .sorted { ($1.total, $0.pattern) < ($0.total, $1.pattern) }
+    }
 
     public func income(in c: Cycle) -> Money { data.incomes.filter(\.enabled).sum { amount(of: $0, in: c) } }
 
@@ -199,6 +259,52 @@ public struct Engine: Sendable {
 
     public func received(in c: Cycle) -> Money {
         transactions(in: c).filter { $0.counts && $0.category == .renda && $0.incomeId != nil }.sum(\.amount)
+    }
+
+    // MARK: Dívida em parcelas
+
+    public struct Tab: Equatable, Sendable {
+        public struct Line: Identifiable, Equatable, Sendable {
+            public var item: Bill.Item
+            public var done: Int
+            public var left: Money
+            /// O mês da última parcela.
+            public var end: String?
+            public var id: String { item.id }
+        }
+        public struct Month: Identifiable, Equatable, Sendable {
+            public var key: String
+            public var amount: Money
+            public var id: String { key }
+        }
+        public var items: [Line]
+        /// O que o banco mostrou que já foi mandado.
+        public var sent: [Transaction]
+        /// O próximo mês a pagar.
+        public var from: String
+        public var months: [Month]
+        /// O que foi mandado a mais (ou a menos) do que as parcelas pediam.
+        public var difference: Money
+        public var total: Money { sent.sum(\.spent) }
+        public var left: Money { items.sum(\.left) }
+        public var end: String? { items.filter { $0.left.cents > 0 }.compactMap(\.end).max() }
+    }
+
+    /// O que já foi mandado e o que falta de uma dívida em parcelas.
+    public func tab(of b: Bill) -> Tab {
+        let settled = state(of: b, in: current) != .open || b.itemsDue(in: current.key).cents == 0
+        let from = settled ? next.key : current.key, start = b.itemsFrom ?? from
+        let lines = (b.items ?? []).map { x in
+            let before = max(0, MonthKey.index(from) - MonthKey.index(x.first)), done = min(before, x.count ?? before)
+            return Tab.Line(item: x, done: done, left: x.count.map { x.amount * ($0 - done) } ?? .zero, end: x.count.map { MonthKey.shift(x.first, $0 - 1) })
+        }
+        var difference = Money.zero
+        for c in cycles where c.key >= start && c.key < from {
+            difference -= b.itemsDue(in: c.key)
+            if case .paid(let m, _) = state(of: b, in: c) { difference += m }
+        }
+        return Tab(items: lines, sent: data.transactions.filter { $0.billId == b.id && !$0.ignored && $0.isOut }, from: from,
+                   months: (0..<6).map { MonthKey.shift(from, $0) }.map { .init(key: $0, amount: b.itemsDue(in: $0)) }, difference: difference)
     }
 
     // MARK: Previsão
@@ -238,7 +344,7 @@ public struct Engine: Sendable {
     public var safe: Safe {
         let openBills = open(in: current).sum { amount(of: $0, in: current) }
         let coming = data.incomes.filter { i in
-            i.enabled && received(i, in: current).cents == 0 && payday(of: i, in: current) > today
+            i.enabled && i.isActive(current.key) && received(i, in: current).cents == 0 && payday(of: i, in: current) > today
         }.sum { amount(of: $0, in: current) }
         let planned = data.plans[current.key]?.held ?? .zero
         let free = balance + coming - openBills - planned

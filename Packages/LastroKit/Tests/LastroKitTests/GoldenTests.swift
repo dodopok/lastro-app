@@ -58,6 +58,16 @@ import Testing
             let p = e.canBuy(Money(cents: v), installments: n)
             add("compra \(v)x\(n)", "\(p.verdict) \(p.installment.cents) \(p.months.map { "\($0.with.cents)" }.joined(separator: ","))")
         }
+        for b in d.bills where b.hasItems {
+            let t = e.tab(of: b)
+            add("parcelas \(b.id)", "\(t.left.cents) \(t.end ?? "-") \(t.from) \(t.total.cents) \(t.difference.cents) \(t.items.map { "\($0.done)" }.joined(separator: ",")) \(t.months.map { "\($0.amount.cents)" }.joined(separator: ","))")
+        }
+        for o in 0...3 {
+            let c = e.cycle(o)
+            add("paga com \(c.key)", e.bills(in: c).map { "\($0.id):\(e.payer(of: $0, in: c)?.id ?? "-")" }.joined(separator: ","))
+        }
+        add("sem dono", e.unclaimed.map { "\($0.pattern) \($0.list.count) \($0.total.cents)" }.joined(separator: ","))
+        add("mudou", d.incomes.map { "\(e.drift(of: $0)?.cents ?? 0)" }.joined(separator: ","))
         for a in e.advice { add("conselho", "\(a.title) | \(a.body) | \(a.impact.cents)") }
         add("perguntas", "\(e.questions.count) \(e.understood)")
         return out
@@ -73,6 +83,7 @@ import Testing
         let question: String = switch t.question {
         case nil, .split: "-"
         case .bill(let b): "bill:\(b)"
+        case .incomeChange: "incomeChange"
         case .partnerPix: "partnerPix"
         case .incoming: "incoming"
         case .outgoing: "outgoing"
@@ -92,9 +103,32 @@ import Testing
         return (x.transactions.map { describe($0, all) }.sorted(), x.transactions.filter { $0.question != nil }.count)
     }
 
+    /// Aumento, troca de emprego, entrada que varia e uma dívida em parcelas.
+    static func change(_ d: inout AppData) {
+        let main = d.settings.anchorIncomeId ?? d.incomes[0].id, i = d.incomes.firstIndex { $0.id == main }!
+        d.incomes[i].changes = ["2027-01": d.incomes[i].amount + Money(cents: 50_000)]
+        d.incomes[i].until = "2027-01"
+        d.incomes.append(Income(id: "novo", name: "Salário novo", amount: Money(cents: 900_000), rule: .businessDay(5), matchers: ["EMPRESA NOVA"]))
+        d.incomes[d.incomes.count - 1].from = "2027-02"
+        d.incomes[d.incomes.count - 1].replaces = main
+        d.incomes.append(Income(id: "app", name: "Meu app", amount: .zero, rule: .day(16), matchers: ["PAGADOR DE APPS"], tolerance: 0))
+        d.incomes[d.incomes.count - 1].variable = true
+        d.bills.append(Bill(id: "bia", name: "Bia", category: .dividas, amount: Money(cents: 45_000), incomeId: main, matchers: ["BIA PRADO"]))
+        d.setItems([.init(id: "g", title: "Geladeira", amount: Money(cents: 25_000), count: 4, first: "2026-11"),
+                    .init(id: "s", title: "Streaming", amount: Money(cents: 2_190), count: nil, first: "2026-10")], of: "bia", from: "2026-11")
+        func entry(_ id: String, _ day: Day, _ cents: Int, _ raw: String) -> BankEntry {
+            BankEntry(providerId: id, day: day, amount: Money(cents: cents), raw: raw, source: .banco, createdAt: Date(timeIntervalSince1970: 1_790_000_000))
+        }
+        d.ingest([entry("m1", Day(2026, 11, 12), -27_190, "PIX ENVIADO BIA PRADO"), entry("m2", Day(2026, 12, 2), -20_000, "PIX ENVIADO BIA PRADO"),
+                  entry("m3", Day(2026, 12, 16), 31_500, "TED RECEBIDA PAGADOR DE APPS"), entry("m4", Day(2026, 11, 20), 30_000, "PIX RECEBIDO CAIO MOTA"),
+                  entry("m5", Day(2026, 12, 20), 30_000, "PIX RECEBIDO CAIO MOTA")])
+    }
+
     static func make() -> Golden {
-        let cases = [Day(2026, 12, 21), Day(2027, 1, 4), Day(2026, 7, 15)].map { today in
+        let days = [(Day(2026, 12, 21), false), (Day(2027, 1, 4), false), (Day(2026, 7, 15), false), (Day(2026, 12, 22), true)]
+        let cases = days.map { today, changed in
             var d = DemoData.make(today: today)
+            if changed { change(&d) }
             // Os ids nascem aleatórios. Aqui precisam ser sempre os mesmos.
             let ids = Dictionary(uniqueKeysWithValues: d.transactions.map { ($0.id, $0.providerId ?? $0.id) })
             for i in d.transactions.indices {

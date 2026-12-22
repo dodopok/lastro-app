@@ -281,6 +281,27 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /** Tira os campos vazios, porque o app em Swift não grava nulos. */
 const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
 
+/** Entre as entradas com esse nome, a que costuma cair mais perto deste dia. Quem paga pode ser o mesmo em duas delas. */
+function expectedIncome(d, e, value) {
+  const fits = (i) => i.tolerance === 0 || i.variable || [i.amount, ...Object.values(i.changes ?? {})].some((a) => near(value, a, i.tolerance) || Object.values(i.extras).some((x) => near(value, a + x.amount, 15)));
+  return d.incomes.filter((i) => matches(e.raw, i.matchers) && fits(i)).reduce((a, i) => (!a || payGap(i, e.day) < payGap(a, e.day) ? i : a), null);
+}
+
+/** Caiu no dia do salário, de quem paga o salário, mas com outro valor. */
+function changedIncome(d, e, value) {
+  if (value < ASK_ABOVE) return null;
+  return d.incomes.find((i) => {
+    const usual = amountIn(i, e.day.slice(0, 7));
+    return i.enabled && !i.variable && isActive(i, e.day.slice(0, 7)) && matches(e.raw, i.matchers) && payGap(i, e.day) <= 3 && value * 100 >= usual * 40 && value * 100 <= usual * 160
+      && !d.transactions.some((t) => t.incomeId === i.id && Math.abs(daysUntil(t.day, e.day)) <= 12);
+  }) ?? null;
+}
+
+const payGap = (i, day) => Math.min(...[-1, 0, 1].map((k) => {
+  const [y, m] = ymd(addMonths(`${day.slice(0, 7)}-01`, k));
+  return Math.abs(daysUntil(ruleDate(i.rule, y, m), day));
+}));
+
 /** Descobre o que é o lançamento. Quando não dá para saber, deixa uma pergunta. */
 export function understand(d, e) {
   const hit = identify(e.raw), k = key(e.raw), out = e.amount < 0, value = Math.abs(e.amount);
@@ -295,7 +316,13 @@ export function understand(d, e) {
     if (!out && matches(e.raw, ["PAGAMENTO", "PAGTO", "PGTO"])) t.category = "fatura";
   }
 
-  // 1. O que a pessoa já ensinou.
+  // 1. Salários e outras entradas esperadas. Vêm antes do que foi ensinado: uma regra pelo nome não pode esconder o salário.
+  if (!out) {
+    const income = expectedIncome(d, e, value);
+    if (income) return compact({ ...t, title: income.name, category: "renda", incomeId: income.id });
+  }
+
+  // 2. O que a pessoa já ensinou.
   const r = d.rules.find((x) => x.incoming === !out && matches(e.raw, [x.pattern]) && (x.near == null || near(value, x.near, 15)));
   if (r) {
     t.category = r.category;
@@ -306,10 +333,8 @@ export function understand(d, e) {
     return compact(t);
   }
 
-  // 2. Salários e outras entradas esperadas.
-  const income = !out && d.incomes.find((i) => matches(e.raw, i.matchers)
-    && (i.tolerance === 0 || near(value, i.amount, i.tolerance) || Object.values(i.extras).some((x) => near(value, i.amount + x.amount, 15))));
-  if (income) return compact({ ...t, title: income.name, category: "renda", incomeId: income.id });
+  const changed = !out && changedIncome(d, e, value);
+  if (changed) return compact({ ...t, title: changed.name, category: "renda", incomeId: changed.id, question: { incomeChange: { incomeId: changed.id } } });
 
   // 3. Contas fixas.
   const isPartner = !!d.partner && matches(e.raw, d.partner.matchers);
@@ -317,7 +342,8 @@ export function understand(d, e) {
     const candidates = d.bills.filter((b) => matches(e.raw, b.matchers));
     if (candidates.length) {
       const b = candidates.reduce((a, x) => (Math.abs(value - x.amount) < Math.abs(value - a.amount) ? x : a));
-      if (near(value, b.amount, 35)) {
+      // O que se paga em parcelas a uma pessoa muda de mês para mês.
+      if (near(value, b.amount, 35) || (b.items?.length && value * 5 >= b.amount)) {
         t.title = b.name;
         t.category = b.cardId ? "fatura" : b.category;
         t.billId = b.id;
@@ -385,8 +411,43 @@ function twin(d, e, taken) {
 
 const newestFirst = (a, b) => cmp(b.day, a.day) || cmp(b.createdAt, a.createdAt) || cmp(b.id, a.id);
 
+/** Uma regra com o nome da própria pessoa pegaria todo Pix entre as contas dela como se fosse renda. */
+const tooBroad = (d, pattern, incoming) => incoming && [...d.settings.ownMatchers, ...d.incomes.flatMap((i) => i.matchers)].some((m) => key(m).includes(pattern));
+
+/** Só letras e números, para comparar "-IFD E" com "Ifd*e". */
+const letters = (s) => key(s).replace(/[^A-Z0-9]/g, "");
+
+/** Tira o que atrapalha as contas: regra larga demais e o que veio do arquivo e o banco repetiu com outra data. */
+export function repair(d) {
+  d.rules = d.rules.filter((r) => !tooBroad(d, r.pattern, r.incoming));
+  const taken = new Set(), gone = new Map();
+  for (const t of d.transactions) {
+    if (t.source !== "arquivo" || t.cardId || Math.abs(t.amount) < 100) continue;
+    const same = d.transactions.filter((x) => x.source === "banco" && !x.cardId && x.amount === t.amount && !taken.has(x.id) && Math.abs(daysUntil(x.day, t.day)) <= 4 && letters(x.raw) === letters(t.raw))
+      .sort((a, b) => Math.abs(daysUntil(a.day, t.day)) - Math.abs(daysUntil(b.day, t.day)))[0];
+    if (!same) continue;
+    taken.add(same.id);
+    gone.set(t.id, same.id);
+    for (const k of ["billId", "incomeId", "label", "refundPairId"]) if (t[k] != null && same[k] == null) same[k] = t[k];
+    if (t.edited && !same.edited) Object.assign(same, { category: t.category, title: t.title, ignored: t.ignored, edited: true });
+  }
+  if (!gone.size) return;
+  d.transactions = d.transactions.filter((t) => !gone.has(t.id));
+  for (const t of d.transactions) if (gone.has(t.refundPairId)) t.refundPairId = gone.get(t.refundPairId);
+}
+
+/** Liga a uma entrada o que já tinha chegado dela. */
+export function claim(d, i) {
+  for (const t of d.transactions) {
+    if (isOut(t) || t.incomeId || t.refundPairId || t.cardId || !matches(t.raw, i.matchers)) continue;
+    if (expectedIncome({ ...d, incomes: [i] }, t, t.amount)) Object.assign(t, { incomeId: i.id, title: i.name, category: "renda", question: undefined });
+    if (t.question === undefined) delete t.question;
+  }
+}
+
 /** Coloca lançamentos do banco nos dados, sem repetir e já entendidos. Muda `d`. */
 export function ingest(d, entries) {
+  repair(d);
   const known = new Set(d.transactions.map((t) => t.providerId).filter(Boolean)), taken = new Set(), fresh = new Set();
   const result = { added: 0, confirmed: 0, questions: 0 };
   for (const e of [...entries].sort((a, b) => cmp(a.day, b.day) || cmp(a.raw, b.raw))) {
@@ -503,14 +564,20 @@ function logNotice(d, text, outcome, at, transactionId) {
 // MARK: Respostas
 
 /** Responde uma pergunta. Com `remember`, a próxima parecida já vem resolvida. */
-export function answer(d, id, { category, billId, label: l, remember = false }) {
+export function answer(d, id, { category, billId, label: l, incomeId, change, remember = false }) {
   const t = d.transactions.find((x) => x.id === id);
   if (!t) return;
   const targets = questionKind(t) === "split"
     ? d.transactions.filter((x) => x.day === t.day && x.amount === t.amount && x.category === t.category) : [t];
-  const bill = d.bills.find((b) => b.id === billId);
+  const bill = d.bills.find((b) => b.id === billId), income = d.incomes.find((i) => i.id === incomeId);
+  if (income && change) changeIncome(d, income, t, change);
   for (const x of targets) {
     if (category) x.category = category;
+    if (income) {
+      x.incomeId = income.id;
+      x.title = income.name;
+      x.category = "renda";
+    } else if (x.question?.incomeChange) delete x.incomeId;
     if (bill) {
       x.billId = bill.id;
       x.title = bill.name;
@@ -531,13 +598,23 @@ export function answer(d, id, { category, billId, label: l, remember = false }) 
     delete x.question;
     x.edited = true;
   }
-  if (remember) learn(d, t);
+  if (income && remember) {
+    const pattern = key(cleanName(t.raw));
+    if (pattern.length >= 3 && !matches(t.raw, income.matchers)) income.matchers.push(pattern);
+  } else if (remember) learn(d, t);
+}
+
+/** O valor que caiu vira o novo normal, ou fica só neste mês. */
+function changeIncome(d, i, t, how) {
+  const month = new Engine(d, t.day).current.key, usual = amountIn(i, month), extra = i.extras[month]?.amount ?? 0;
+  if (how === "always") i.changes = { ...i.changes, [month]: t.amount - extra };
+  else i.extras[month] = { amount: t.amount - usual, reason: "valor diferente" };
 }
 
 /** Guarda a escolha como regra. Uma regra nova sobre o mesmo nome troca a antiga. */
 export function learn(d, t) {
   const pattern = key(cleanName(t.raw));
-  if (pattern.length < 3) return;
+  if (pattern.length < 3 || tooBroad(d, pattern, !isOut(t))) return;
   // Com a mesma pessoa, o valor é o que separa um motivo do outro.
   const close = (d.partner && matches(t.raw, d.partner.matchers)) || t.billId ? Math.abs(t.amount) : null;
   const who = nameCase(cleanName(t.raw)), bill = d.bills.find((b) => b.id === t.billId);
@@ -560,6 +637,58 @@ export function recategorize(d, id, category, alsoSimilar) {
   if (!alsoSimilar) return;
   for (const x of d.transactions) if (x.title === t.title && !x.edited && !x.billId) x.category = category;
   learn(d, t);
+}
+
+// MARK: O que muda com o tempo
+
+const monthIndex = (k) => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7)) - 1;
+/** "2027-01" com `n` meses a mais. */
+export const shiftKey = (k, n) => {
+  const i = monthIndex(k) + n;
+  return `${Math.floor(i / 12)}-${two((i % 12) + 1)}`;
+};
+export const keyName = (k) => monthName(`${k}-01`);
+
+/** O valor da entrada num mês, contando os aumentos até lá. */
+export function amountIn(i, month) {
+  const last = Object.keys(i.changes ?? {}).filter((k) => k <= month).sort().at(-1);
+  return last ? i.changes[last] : i.amount;
+}
+/** Emprego que ainda não começou ou já acabou não conta. */
+export const isActive = (i, month) => (!i.from || i.from <= month) && (!i.until || month <= i.until);
+
+/** A entrada que vale naquele mês no lugar desta: quem saiu dá lugar a quem entrou. */
+export function standIn(d, id, month) {
+  let i = d.incomes.find((x) => x.id === id);
+  for (let n = 0; i && n < 20; n += 1) {
+    if (isActive(i, month)) return i;
+    const at = i, before = !!i.from && month < i.from;
+    i = before ? d.incomes.find((x) => x.id === at.replaces) : d.incomes.find((x) => x.replaces === at.id);
+  }
+  return null;
+}
+
+/** Qual parcela cai no mês, ou null se nenhuma cai. Sem total de parcelas, é todo mês. */
+export function itemNumber(x, month) {
+  const n = monthIndex(month) - monthIndex(x.first) + 1;
+  return n >= 1 && (!x.count || n <= x.count) ? n : null;
+}
+export const itemsDue = (b, month) => sum((b.items ?? []).filter((x) => itemNumber(x, month)), (x) => x.amount);
+
+/** Lê uma lista colada, uma compra por linha: "Geladeira 3/10 249,90". A parcela escrita é a de `month`. */
+export function parseItems(text, month) {
+  return text.split(/\r?\n/).flatMap((line) => {
+    const values = [...line.matchAll(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?!\d)/g)], v = values.at(-1);
+    if (!v) return [];
+    const amount = Number(v[1].replaceAll(".", "")) * 100 + Number(v[2]);
+    let rest = line.slice(0, v.index) + line.slice(v.index + v[0].length);
+    const part = [...rest.matchAll(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/gi)].filter((m) => Number(m[1]) >= 1 && Number(m[1]) <= Number(m[2])).at(-1);
+    if (part) rest = rest.slice(0, part.index) + rest.slice(part.index + part[0].length);
+    const monthly = /TODO MES|MENSAL|ASSINATURA/.test(key(rest));
+    const title = rest.replace(/parcelas?|todo m[eê]s|mensal|R\$/gi, " ").replace(/\s+/g, " ").replace(/^[\s\-–:;,.•*()]+|[\s\-–:;,.•*()]+$/g, "");
+    if (!amount) return [];
+    return [compact({ id: newId(), title: title || "Compra", amount, count: part ? Number(part[2]) : monthly ? null : 1, first: shiftKey(month, part ? 1 - Number(part[1]) : 0) })];
+  });
 }
 
 // MARK: Meses e contas
@@ -646,14 +775,18 @@ export class Engine {
     const paid = this.transactions(c).filter((t) => t.billId === b.id && !t.ignored && isOut(t));
     if (paid.length) return { kind: "paid", amount: sum(paid, (t) => -t.amount), day: paid.map((t) => t.day).sort(cmp).at(-1) };
     const mark = b.marks[c.key];
-    return mark === "paid" ? { kind: "paid", amount: b.amount, day: null } : { kind: mark ?? "open" };
+    return mark === "paid" ? { kind: "paid", amount: this.billAmount(b, c), day: null } : { kind: mark ?? "open" };
   }
 
-  open(c) { return this.data.bills.filter((b) => this.state(b, c).kind === "open"); }
-  get billsTotal() { return sum(this.data.bills, (b) => b.amount); }
+  /** As contas do mês. Uma dívida em parcelas some no mês em que não vence nada. */
+  bills(c) { return this.data.bills.filter((b) => !b.items?.length || itemsDue(b, c.key) > 0 || this.state(b, c).kind === "paid"); }
+  open(c) { return this.data.bills.filter((b) => this.state(b, c).kind === "open" && !(b.items?.length && !itemsDue(b, c.key))); }
+  /** Quem paga a conta naquele mês, já contando troca de emprego. */
+  payer(b, c) { return b.incomeId ? standIn(this.data, b.incomeId, c.key) : null; }
 
   /** O valor da conta no mês, já com o desconto da mesada. */
   billAmount(b, c) {
+    if (b.items?.length) return itemsDue(b, c.key);
     const p = this.data.partner;
     if (!p?.discountOverflow || b.id !== p.allowanceBillId || c !== this.next) return b.amount;
     return Math.max(0, b.amount - this.allowanceOverflow(this.current));
@@ -668,8 +801,53 @@ export class Engine {
     return null;
   }
 
-  incomeAmount(i, c) { return i.amount + (i.extras[c.key]?.amount ?? 0); }
+  /** O que já foi mandado e o que falta de uma dívida em parcelas. */
+  tab(b) {
+    const now = this.current.key, settled = this.state(b, this.current).kind !== "open" || !itemsDue(b, now), from = settled ? this.next.key : now, start = b.itemsFrom ?? from;
+    const sent = this.data.transactions.filter((t) => t.billId === b.id && !t.ignored && isOut(t));
+    const items = (b.items ?? []).map((x) => {
+      const before = monthIndex(from) - monthIndex(x.first), done = Math.max(0, x.count ? Math.min(x.count, before) : before);
+      return { item: x, done, left: x.count ? (x.count - done) * x.amount : 0, end: x.count ? shiftKey(x.first, x.count - 1) : null };
+    });
+    let expected = 0, paid = 0;
+    for (const c of this.cycles) {
+      if (c.key < start || c.key >= from) continue;
+      expected += itemsDue(b, c.key);
+      const s = this.state(b, c);
+      if (s.kind === "paid") paid += s.amount;
+    }
+    return { items, sent, total: sum(sent, (t) => -t.amount), left: sum(items, (x) => x.left), end: items.map((x) => (x.left > 0 ? x.end : null)).filter(Boolean).sort().at(-1) ?? null,
+      from, months: Array.from({ length: 6 }, (_, n) => shiftKey(from, n)).map((k) => ({ key: k, amount: itemsDue(b, k) })), difference: paid - expected };
+  }
+
+  /** Quem já mandou dinheiro mais de uma vez e ainda não é uma entrada. */
+  get unclaimed() {
+    const by = new Map(), known = [...this.data.settings.ownMatchers, ...(this.data.partner?.matchers ?? []), "REND PAGO APLIC", "RENDIMENTOS", "COFRINHO"];
+    for (const t of this.data.transactions) {
+      if (isOut(t) || t.cardId || t.incomeId || t.refundPairId || t.ignored || !["renda", "proprias"].includes(t.category) || matches(t.raw, known)) continue;
+      const k = key(cleanName(t.raw));
+      if (k.length >= 3 && !known.some((m) => key(m).includes(k))) by.set(k, [...(by.get(k) ?? []), t]);
+    }
+    return [...by].filter(([, l]) => l.length > 1 && sum(l, (t) => t.amount) >= 50_000).map(([pattern, list]) => ({ pattern, list, total: sum(list, (t) => t.amount) })).sort((a, b) => b.total - a.total);
+  }
+
+  /** Entrada que varia só conta depois que cai. */
+  incomeAmount(i, c) {
+    if (i.variable) return this.receivedFrom(i, c);
+    return isActive(i, c.key) ? amountIn(i, c.key) + (i.extras[c.key]?.amount ?? 0) : 0;
+  }
   income(c) { return sum(this.data.incomes.filter((i) => i.enabled), (i) => this.incomeAmount(i, c)); }
+
+  /** Os dois últimos recebimentos vieram diferentes do plano, para o mesmo lado. */
+  drift(i) {
+    // Um aumento já marcado para o mês que vem não é engano.
+    if (!i.enabled || i.variable || !isActive(i, this.next.key) || amountIn(i, this.next.key) !== amountIn(i, this.current.key)) return null;
+    const seen = this.withData.slice(-3).filter((c) => this.receivedFrom(i, c) > 0 && isActive(i, c.key)).slice(-2);
+    if (seen.length < 2) return null;
+    const got = seen.map((c) => this.receivedFrom(i, c) - (i.extras[c.key]?.amount ?? 0)), plan = this.incomeAmount(i, this.next) - (i.extras[this.next.key]?.amount ?? 0);
+    const off = got.map((v) => v - plan);
+    return off.every((v) => v * 100 > plan * 3) || off.every((v) => v * 100 < -plan * 3) ? got[1] : null;
+  }
 
   /** Quando a entrada cai dentro do mês. */
   payday(i, c) {
@@ -703,7 +881,7 @@ export class Engine {
   /** O menor entre o que a conta aguenta e o que os limites deixam. */
   get safe() {
     const c = this.current, openBills = sum(this.open(c), (b) => this.billAmount(b, c));
-    const coming = sum(this.data.incomes.filter((i) => i.enabled && this.receivedFrom(i, c) === 0 && this.payday(i, c) > this.today), (i) => this.incomeAmount(i, c));
+    const coming = sum(this.data.incomes.filter((i) => i.enabled && isActive(i, c.key) && this.receivedFrom(i, c) === 0 && this.payday(i, c) > this.today), (i) => this.incomeAmount(i, c));
     const free = this.balance + coming - openBills - held(this.data.plans[c.key]);
     if (free <= 0) return { perDay: 0, reason: "empty", openBills };
     const byBalance = div(free, this.daysToNext);
@@ -801,28 +979,34 @@ export function held(p) {
 }
 
 /** O mês começa quando o salário principal cai e vai até a véspera do próximo. */
+/** Cada mês leva o nome de quando cai a maior parte dos dias: salário do fim de dezembro abre janeiro. */
 function makeCycles(data, today) {
-  const anchor = data.incomes.find((i) => i.id === data.settings.anchorIncomeId) ?? data.incomes[0];
-  const received = anchor ? data.transactions.filter((t) => t.incomeId === anchor.id && !t.ignored).map((t) => t.day) : [];
-  const starts = [], first = `${today.slice(0, 7)}-01`;
-  for (let offset = -14; offset <= 14; offset += 1) {
-    const [y, m] = ymd(addMonths(first, offset)), predicted = ruleDate(anchor?.rule ?? rule.day(1), y, m);
+  const main = data.incomes.find((i) => i.id === data.settings.anchorIncomeId) ?? data.incomes[0], starts = [];
+  const byIncome = new Map();
+  for (const t of data.transactions) if (t.incomeId && !t.ignored) byIncome.set(t.incomeId, [...(byIncome.get(t.incomeId) ?? []), t.day]);
+  for (let offset = -14; offset <= 15; offset += 1) {
+    const month = shiftKey(today.slice(0, 7), offset), anchor = main && (standIn(data, main.id, month) ?? largest(data, month) ?? main);
+    const when = anchor?.rule ?? rule.day(1), early = ruleKind(when) === "businessDayFromEnd" || (ruleKind(when) === "day" && ruleNumber(when) > 15);
+    const [y, m] = ymd(`${shiftKey(month, early ? -1 : 0)}-01`), predicted = ruleDate(when, y, m), received = byIncome.get(anchor?.id) ?? [];
     const far = (d) => Math.abs(daysUntil(d, predicted));
     const real = received.filter((d) => far(d) <= 9).reduce((a, d) => (a === null || far(d) < far(a) ? d : a), null);
-    if (real) starts.push([real, true]);
+    if (real) starts.push([real, true, month]);
     // Atrasou: o mês só vira quando o dinheiro cai, com até 3 dias de tolerância.
-    else if (predicted <= today && daysUntil(today, predicted) > -4 && received.length) starts.push([addDays(today, 1), false]);
-    else starts.push([predicted, false]);
+    else if (predicted <= today && daysUntil(today, predicted) > -4 && received.length) starts.push([addDays(today, 1), false, month]);
+    else starts.push([predicted, false, month]);
   }
   const out = [];
   for (let i = 0; i + 1 < starts.length; i += 1) {
-    const [start, got] = starts[i], after = starts[i + 1][0];
+    const [start, got, month] = starts[i], after = starts[i + 1][0];
     if (start >= after) continue;
-    const end = addDays(after, -1), mid = addDays(start, Math.trunc(daysUntil(start, end) / 2)), name = monthName(mid);
-    out.push({ start, end, key: mid.slice(0, 7), name, title: cap(name), year: ymd(mid)[0], received: got, length: daysUntil(start, end) + 1 });
+    const end = addDays(after, -1), name = keyName(month);
+    out.push({ start, end, key: month, name, title: cap(name), year: Number(month.slice(0, 4)), received: got, length: daysUntil(start, end) + 1 });
   }
   return out;
 }
+
+/** Sem ninguém no lugar de quem saiu, a maior entrada daquele mês abre o mês. */
+const largest = (d, month) => d.incomes.filter((i) => i.enabled && !i.variable && isActive(i, month)).reduce((a, i) => (!a || amountIn(i, month) > amountIn(a, month) ? i : a), null);
 
 // MARK: Conselhos
 
@@ -841,7 +1025,7 @@ function advice(e) {
 
   const day = e.flexAverage;
   if (day > 0 && (e.limitsTotal === 0 || e.limitsTotal > day)) {
-    const left = e.income(after) - e.billsTotal - day;
+    const left = e.income(after) - e.forecast(after).bills - day;
     add("dayToDay", `O dia a dia custa ${brl0(day)} por mês`, `É a soma de delivery, mercado, transporte, compras e saídas. ${
       left < 0 ? `No ritmo de hoje, ${after.name} fecha em ${brl0(left)}.` : "Um limite por categoria mostra cedo quando o mês aperta."}`, div(day, 5));
   }

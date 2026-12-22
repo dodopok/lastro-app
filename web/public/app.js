@@ -6,20 +6,20 @@ import { Advice, CanBuy, Today } from "./screens/today.js";
 import { Review } from "./screens/review.js";
 import { Bills, Statement } from "./screens/lists.js";
 import { Month, Prepare } from "./screens/month.js";
-import { Cards, Incomes, Limits, OneCard, Partner } from "./screens/money.js";
+import { Cards, Debt, Incomes, Limits, OneCard, Partner } from "./screens/money.js";
 import { Banks, Connect, Notices, Settings } from "./screens/banks.js";
 import { Door, Onboarding } from "./screens/start.js";
 import { Sheets } from "./screens/sheets.js";
 
 const SCREENS = {
   hoje: Today, extrato: ({ args }) => html`<${Statement} filter=${args[0]} month=${args[1]} />`, contas: Bills, mes: ({ args }) => html`<${Month} month=${args[0]} />`,
-  conselhos: Advice, comprar: CanBuy, entradas: Incomes, parceiro: Partner, cartoes: Cards, cartao: ({ args }) => html`<${OneCard} id=${args[0]} />`, limites: Limits,
+  conselhos: Advice, comprar: CanBuy, entradas: Incomes, parceiro: Partner, cartoes: Cards, cartao: ({ args }) => html`<${OneCard} id=${args[0]} />`, divida: ({ args }) => html`<${Debt} id=${args[0]} />`, limites: Limits,
   avisos: Notices, bancos: Banks, conectar: Connect, ajustes: Settings, conferir: Review, preparar: Prepare,
 };
 const TABS = [["hoje", "Hoje"], ["extrato", "Extrato"], ["contas", "Contas"], ["mes", "Mês"]];
 /** Em que aba do celular cada tela mora. */
-const HOME = { entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes" };
-const NAMES = { conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão" };
+const HOME = { entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes", divida: "mes" };
+const NAMES = { conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão", divida: "Dívida" };
 
 function Side({ now }) {
   const n = S.engine.questions.length, item = (k, name, icon, count) => html`<a key=${k} href=${`#/${k}`} aria-current=${now === k ? "page" : null}><${Icon} name=${icon} />${name}${count > 0 && html`<span class="dot">${count}</span>`}</a>`;
@@ -30,7 +30,7 @@ function Side({ now }) {
 }
 
 function Inside() {
-  const [name, ...args] = route(), Screen = SCREENS[name] ?? Today, box = useRef(null), first = useRef(true), path = [name, name === "cartao" && args[0]].join("/");
+  const [name, ...args] = route(), Screen = SCREENS[name] ?? Today, box = useRef(null), first = useRef(true), path = [name, (name === "cartao" || name === "divida") && args[0]].join("/");
   useEffect(() => {
     document.title = name === "hoje" ? "Lastro" : `${NAMES[name] ?? TABS.find((t) => t[0] === name)?.[1] ?? (name === "parceiro" ? partnerName() : "Hoje")} · Lastro`;
     if (first.current) {
@@ -41,7 +41,7 @@ function Inside() {
     box.current.querySelector("h1")?.focus({ preventScroll: true });
   }, [path]);
   const cover = name === "conferir" || name === "preparar", here = HOME[name] ?? (TABS.some((t) => t[0] === name) ? name : "hoje");
-  return html`<div class="shell">${!cover && html`<${Side} now=${name === "cartao" ? "cartoes" : name in SCREENS ? name : "hoje"} />`}
+  return html`<div class="shell">${!cover && html`<${Side} now=${name === "cartao" || name === "divida" ? "cartoes" : name in SCREENS ? name : "hoje"} />`}
     ${S.offline && html`<p class="offline" role="status">${isDirty() ? "Sem conexão. Suas mudanças vão assim que ela voltar." : "Sem conexão. Você está vendo os últimos dados."}</p>`}
     <main ref=${box} key=${path}><${Screen} args=${args} /></main>
     ${!cover && html`<nav class="tabs" aria-label="Abas">${TABS.map(([k, t]) => html`<a key=${k} href=${`#/${k}`} aria-current=${here === k ? "page" : null}><${Icon} name=${k} size="23" />${t}</a>`)}</nav>`}</div>`;

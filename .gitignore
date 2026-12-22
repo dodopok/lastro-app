@@ -12,6 +12,7 @@ App/Info.plist
 # Nunca versionar dados de verdade nem chaves
 *.lastro.json
 lastro-inicio*.json
+lastro-ajustes*.json
 *.p8
 *.ofx
 

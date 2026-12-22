@@ -35,7 +35,7 @@ extension Engine {
 
         let day = flexAverage
         if day.cents > 0, limitsTotal.cents == 0 || limitsTotal > day {
-            let left = income(in: after) - billsTotal - day
+            let left = income(in: after) - forecast(after).bills - day
             let tail = left.isNegative ? "No ritmo de hoje, \(after.name) fecha em \(BRL.rounded(left))." : "Um limite por categoria mostra cedo quando o mês aperta."
             out.append(Advice(kind: .dayToDay, title: "O dia a dia custa \(BRL.rounded(day)) por mês",
                               body: "É a soma de delivery, mercado, transporte, compras e saídas. \(tail)", impact: day.divided(by: 5)))

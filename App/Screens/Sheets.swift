@@ -109,14 +109,18 @@ struct BillSheet: View {
                 Button("Pular em \(e.current.name)") { mark(s, .skipped, "\(s.name) pulada em \(e.current.name)") }.buttonStyle(.big(.plain, height: 44))
             }
             Field(label: "Nome", text: $b.name, prompt: "Internet, aluguel, escola")
-            Field(label: "Valor em R$", text: $value, prompt: "0,00", keyboard: .decimalPad)
+            if b.hasItems {
+                Text("O valor vem das compras: \(BRL.format(b.itemsDue(in: e.next.key))) em \(e.next.name).").font(.body(14)).foregroundStyle(Tone.soft)
+            } else {
+                Field(label: "Valor em R$", text: $value, prompt: "0,00", keyboard: .decimalPad)
+            }
             if !store.data.incomes.isEmpty {
                 FormLabel("Pagar com qual salário")
-                Flow { ForEach(store.data.incomes) { i in Chip(title: i.name, on: b.incomeId == i.id) { b.incomeId = b.incomeId == i.id ? nil : i.id } } }
+                Flow { ForEach(store.data.incomes.filter { $0.id == b.incomeId || $0.isActive(e.next.key) }) { i in Chip(title: i.name, on: b.incomeId == i.id) { b.incomeId = b.incomeId == i.id ? nil : i.id } } }
             }
             FormLabel("Categoria")
             CategoryChips(selected: b.category) { b.category = $0 }
-            if b.category == .dividas { Field(label: "Quanto falta no total, em R$", text: $left, prompt: "0,00", keyboard: .decimalPad) }
+            if b.category == .dividas, !b.hasItems { Field(label: "Quanto falta no total, em R$", text: $left, prompt: "0,00", keyboard: .decimalPad) }
             if !store.data.cards.isEmpty {
                 FormLabel("É a fatura de um cartão?")
                 Flow {
@@ -208,8 +212,16 @@ struct RulePicker: View {
 
 struct IncomeSheet: View {
     var id: String?
+    /// Uma entrada nova que já vem com parte preenchida.
+    var draft: Income?
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// Desde que mês o valor novo vale. Vazio corrige o de sempre.
+    @State private var since: String?
+    @State private var leaving = false
+    @State private var lastMonth = ""
+    /// Quem entra no lugar, na mesma folha.
+    @State private var successor: Income?
     @State private var i = Income(name: "", amount: .zero, rule: .businessDay(5))
     @State private var value = ""
     @State private var extra = ""
@@ -220,20 +232,43 @@ struct IncomeSheet: View {
     private var saved: Income? { store.data.incomes.first { $0.id == id } }
 
     var body: some View {
-        let next = store.engine.next
-        SheetBody(saved?.name ?? "Nova entrada") {
-            Field(label: "Nome", text: $i.name, prompt: "Salário, aluguel que recebo")
-            Field(label: "Valor em R$", text: $value, prompt: "0,00", keyboard: .decimalPad)
+        let e = store.engine, next = e.next
+        SheetBody(saved?.name ?? "Nova entrada", sub: status) {
+            Field(label: "Nome", text: $i.name, prompt: "Salário, assinaturas do meu app")
+            Toggle(isOn: Binding(get: { i.varies }, set: { on in withAnimation(Motion.card) { i.variable = on ? true : nil } })) {
+                TwoLines(title: "O valor varia", sub: "Só entra no plano depois que cair")
+            }
+            .tint(Tone.petrol)
+            if !i.varies { Field(label: "Valor em R$", text: $value, prompt: "0,00", keyboard: .decimalPad) }
+            if let s = saved, isNewAmount {
+                FormLabel("Era \(BRL.format(s.amount(at: next.key))). O novo valor vale a partir de:")
+                Flow {
+                    ForEach(months(4), id: \.self) { k in Chip(title: payLabel(k), on: since == k) { since = k } }
+                    Chip(title: "Sempre foi esse", on: since == nil) { since = nil }
+                }
+            }
+            if saved == nil, i.from != nil {
+                Picker("Começa a contar em", selection: Binding(get: { i.from ?? next.key }, set: { i.from = $0 })) {
+                    ForEach(months(13), id: \.self) { Text(monthLabel($0)).tag($0) }
+                }
+                .font(.body(16, .semibold)).tint(Tone.petrol)
+            }
             RulePicker(rule: $i.rule)
-            Field(label: "Vem algo a mais só em \(next.name)? Em R$", text: $extra, prompt: "0,00", keyboard: .decimalPad)
-            if BRL.parse(extra)?.cents ?? 0 > 0 { Field(label: "O que é", text: $reason, prompt: "13º, férias, bônus") }
+            if !i.varies {
+                Field(label: "Vem algo a mais só em \(next.name)? Em R$", text: $extra, prompt: "0,00", keyboard: .decimalPad)
+                if BRL.parse(extra)?.cents ?? 0 > 0 { Field(label: "O que é", text: $reason, prompt: "13º, férias, bônus") }
+            }
             Field(label: "Como aparece no extrato", text: $matcher, prompt: "Parte do nome de quem paga")
-            Button("Salvar", action: save).buttonStyle(.big()).disabled(i.name.trimmingCharacters(in: .whitespaces).isEmpty || BRL.parse(value) == nil).padding(.top, 6)
+            Button("Salvar", action: save).buttonStyle(.big())
+                .disabled(i.name.trimmingCharacters(in: .whitespaces).isEmpty || (!i.varies && BRL.parse(value) == nil)).padding(.top, 6)
+            if let s = saved, !s.varies { job(s) }
             if let s = saved {
                 Button("Apagar entrada") {
                     store.change("\(s.name) apagada") { d in
                         d.incomes.removeAll { $0.id == s.id }
+                        for k in d.incomes.indices where d.incomes[k].replaces == s.id { d.incomes[k].replaces = nil }
                         for k in d.bills.indices where d.bills[k].incomeId == s.id { d.bills[k].incomeId = nil }
+                        for k in d.transactions.indices where d.transactions[k].incomeId == s.id { d.transactions[k].incomeId = nil }
                         if d.settings.anchorIncomeId == s.id { d.settings.anchorIncomeId = d.incomes.first?.id }
                     }
                     dismiss()
@@ -244,25 +279,103 @@ struct IncomeSheet: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            if let s = saved { i = s }
-            value = i.amount.fieldText
+            if let s = saved ?? draft { i = s }
+            value = i.amount(at: next.key).fieldText
             matcher = i.matchers.joined(separator: ", ")
             extra = i.extras[next.key]?.amount.fieldText ?? ""
             reason = i.extras[next.key]?.reason ?? ""
+            since = next.key
+            lastMonth = e.current.key
+        }
+        .sheet(item: $successor, onDismiss: { dismiss() }) { IncomeSheet(draft: $0) }
+    }
+
+    private var isNewAmount: Bool {
+        guard let s = saved, !i.varies, let v = BRL.parse(value) else { return false }
+        return v != s.amount(at: store.engine.next.key)
+    }
+
+    private var status: String? {
+        let now = store.engine.current.key
+        if saved == nil, let before = store.income(i.replaces) { return "Entra no lugar de \(before.name). As contas dessa entrada passam pra cá." }
+        if let u = saved?.until { return "Conta até \(monthLabel(u).lowercased())." }
+        if let f = saved?.from, f > now { return "Começa em \(monthLabel(f).lowercased())." }
+        return nil
+    }
+
+    private func months(_ n: Int) -> [String] { (0..<n).map { MonthKey.shift(store.engine.current.key, $0) } }
+
+    private func monthLabel(_ k: String) -> String {
+        let name = MonthKey.name(k).capitalized
+        return MonthKey.year(k) == store.engine.current.year ? name : "\(name) de \(MonthKey.year(k))"
+    }
+
+    /// O salário do fim do mês abre o mês seguinte, então a data diz mais que o nome.
+    private func payLabel(_ k: String) -> String {
+        guard let c = store.engine.cycles.first(where: { $0.key == k }) else { return monthLabel(k) }
+        let day = store.engine.payday(of: i, in: c)
+        return day.monthName == c.name ? day.long : "\(day.long), no plano de \(c.name)"
+    }
+
+    /// Saiu do emprego, quem entrou no lugar, ou voltou.
+    @ViewBuilder
+    private func job(_ s: Income) -> some View {
+        if let last = s.until {
+            if !store.data.incomes.contains(where: { $0.replaces == s.id }) {
+                Button("Pôr quem entrou no lugar") { successor = replacement(of: s, after: last) }.buttonStyle(.big(.quiet, height: 50))
+            }
+            Button("Voltar a contar") { end(s, nil, "\(s.name) voltou"); dismiss() }.buttonStyle(.big(.quiet, height: 50))
+        } else if leaving {
+            Picker("Último pagamento que você recebe de lá", selection: $lastMonth) {
+                ForEach(months(7), id: \.self) { Text(payLabel($0)).tag($0) }
+            }
+            .font(.body(16, .semibold)).tint(Tone.petrol)
+            Text("Até lá nada muda. De \(MonthKey.name(MonthKey.shift(lastMonth, 1))) em diante \(s.name) sai do plano, e o que já caiu continua no histórico.")
+                .font(.body(14)).foregroundStyle(Tone.soft)
+            let text = "\(s.name) conta até \(MonthKey.name(lastMonth))"
+            Button("Salvar e pôr o novo emprego") { end(s, lastMonth, text); successor = replacement(of: s, after: lastMonth) }.buttonStyle(.big())
+            Button("Salvar, ainda não tenho outro") { end(s, lastMonth, text); dismiss() }.buttonStyle(.big(.quiet, height: 50))
+        } else {
+            Button("Saí deste emprego") { withAnimation(Motion.card) { leaving = true } }.buttonStyle(.big(.quiet, height: 50))
         }
     }
 
+    private func end(_ s: Income, _ month: String?, _ text: String) {
+        store.change(text) { d in if let k = d.incomes.firstIndex(where: { $0.id == s.id }) { d.incomes[k].until = month } }
+    }
+
+    private func replacement(of s: Income, after month: String) -> Income {
+        var x = Income(name: "", amount: .zero, rule: s.rule)
+        x.replaces = s.id
+        x.from = MonthKey.shift(month, 1)
+        return x
+    }
+
     private func save() {
-        let key = store.engine.next.key
+        let key = store.engine.next.key, amount = BRL.parse(value) ?? .zero, before = saved
         i.name = i.name.trimmingCharacters(in: .whitespaces)
-        i.amount = BRL.parse(value) ?? .zero
         i.matchers = matcher.pieces
-        if let x = BRL.parse(extra), x.cents > 0 {
+        var text = "\(i.name): \(BRL.format(amount))"
+        if i.varies {
+            text = "\(i.name) salva"
+        } else if before == nil {
+            i.amount = amount
+        } else if isNewAmount {
+            if let since {
+                i.changes = (i.changes ?? [:]).filter { $0.key < since }.merging([since: amount]) { $1 }
+                text += " a partir de \(MonthKey.name(since))"
+            } else {
+                i.amount = amount
+                i.changes = nil
+            }
+        }
+        if !i.varies, let x = BRL.parse(extra), x.cents > 0 {
             i.extras[key] = .init(amount: x, reason: reason.isEmpty ? "extra" : reason)
         } else { i.extras[key] = nil }
-        let income = i
-        store.change("\(income.name): \(BRL.format(income.amount))") { d in
+        let income = i, isNews = before.map { $0.matchers != income.matchers || $0.varies != income.varies } ?? true
+        store.change(text) { d in
             if let k = d.incomes.firstIndex(where: { $0.id == income.id }) { d.incomes[k] = income } else { d.incomes.append(income) }
+            if isNews { d.claim(income) }
             if d.settings.anchorIncomeId == nil { d.settings.anchorIncomeId = income.id }
         }
         dismiss()

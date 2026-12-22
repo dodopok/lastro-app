@@ -1,5 +1,5 @@
 // Gastos na hora, bancos, Meu Pluggy e ajustes.
-import { brl, brl0, identify, long, ofxBalance, parseCSV, parseNotice, parseOFX, readData, unlinkedCards, dayOf, ymd } from "../kit.js";
+import { mergeData, brl, brl0, identify, long, ofxBalance, parseCSV, parseNotice, parseOFX, readData, unlinkedCards, dayOf, ymd } from "../kit.js";
 import { S, api, anchor, catName, change, copy, go, openSheet, partnerName, pull, redraw, say } from "../state.js";
 import { ActionRow, AddRow, Block, Field, Icon, Lines, NavRow, Page, Problem, Tile, html, useEffect, useRef, useState } from "../ui.js";
 
@@ -87,7 +87,7 @@ export function Banks() {
       ${d.cards.map((c) => bank(c.id, c.name, c.accountId ? "Cartão, lido pelo Meu Pluggy" : "Cartão, sem leitura automática", !!c.accountId))}<${AddRow} title=${p ? "Ligar outro banco" : "Ligar pelo Meu Pluggy"} onClick=${() => go("conectar")} /><//></div>
     <div><${Block} title="O que eu aprendi" top="16" note=${d.rules.length ? null : "Quando você marcar \"fazer igual da próxima vez\", a regra aparece aqui."}>${d.rules.map((r) => html`<div class="row" key=${r.id}><span style=${{ flex: 1 }}>${r.text}</span>
       <button class="round" aria-label=${`Esquecer a regra: ${r.text}`} onClick=${() => change("Regra esquecida", (x) => { x.rules = x.rules.filter((y) => y.id !== r.id); })}><${Icon} name="fechar" size="18" /></button></div>`)}<//>
-    ${p && html`<${Block} top="20">${d.items.filter((i) => i.consentExpiresAt).map((i) => { const day = dayOf(new Date(i.consentExpiresAt)); return html`<p class="small muted" key=${i.id}>${i.name}: autorização até ${long(day)} de ${ymd(day)[0]}</p>`; })}
+    ${p && html`<${Block} top="20">${d.items.filter((i) => i.consentExpiresAt && i.consentExpiresAt < "2100").map((i) => { const day = dayOf(new Date(i.consentExpiresAt)); return html`<p class="small muted" key=${i.id}>${i.name}: autorização até ${long(day)} de ${ymd(day)[0]}</p>`; })}
       <button class="big danger" onClick=${() => openSheet("confirmar", { id: "desligar", title: "Desligar o Meu Pluggy?", text: "Os lançamentos ficam. Só param de chegar novos.", action: "Desligar", async run() {
         S.server = await api("DELETE", "/api/pluggy");
         await pull();
@@ -138,7 +138,12 @@ export async function readFile(file) {
   // Banco antigo ainda exporta em Latin-1.
   if (text.includes("\uFFFD")) text = new TextDecoder("windows-1252").decode(raw);
   let data = null;
-  try { data = readData(JSON.parse(text)); } catch { /* não é JSON */ }
+  try {
+    const raw = JSON.parse(text);
+    data = readData(raw.ajustes ? raw.data : raw);
+    // Um arquivo de ajustes muda só o que é diferente entre `base` e `data`. O resto fica como está aqui.
+    if (data && raw.ajustes && S.data.settings.onboarded) return { data, patch: { base: readData(raw.base), notes: raw.ajustes } };
+  } catch { /* não é JSON */ }
   if (data && (data.transactions.length || data.bills.length || data.incomes.length)) return { data };
   const ofx = text.includes("<STMTTRN>"), entries = ofx ? parseOFX(text) : parseCSV(text);
   if (!entries.length) throw new Error("Não achei lançamentos nesse arquivo. Aceito o arquivo do Lastro, OFX e CSV.");
@@ -191,11 +196,13 @@ function Password() {
 
 export function Settings() {
   const e = S.engine, d = S.data;
-  const take = (f) => (!f.data ? openSheet("arquivo", f) : openSheet("confirmar", { id: "trocar", title: "Trocar tudo por este arquivo?", action: "Trocar",
+  const adjust = ({ data, patch }) => openSheet("confirmar", { id: "ajustes", title: "Aplicar estes ajustes?", action: "Aplicar", calm: true, text: "O resto dos seus dados fica como está.", list: patch.notes,
+    run: () => change("Ajustes aplicados", (x) => { const y = mergeData(patch.base, data, x); for (const k of Object.keys(x)) delete x[k]; Object.assign(x, y); }) });
+  const take = (f) => (f.patch ? adjust(f) : !f.data ? openSheet("arquivo", f) : openSheet("confirmar", { id: "trocar", title: "Trocar tudo por este arquivo?", action: "Trocar",
     text: `Ele tem ${f.data.transactions.length} lançamentos e ${f.data.bills.length} contas. O que está aqui agora sai.`, run: () => change("Dados trocados", (x) => { for (const k of Object.keys(x)) delete x[k]; Object.assign(x, f.data); x.settings.onboarded = true; }) }));
   return html`<${Page} title="Ajustes"><div class="grid"><div><${Block} title="Seu dinheiro" top="16">
       <${NavRow} icon="renda" title="Entradas" sub=${`${brl0(e.income(e.next))} em ${e.next.name}`} onClick=${() => go("entradas")} />
-      <${NavRow} icon="contas" title="Contas fixas" sub=${`${d.bills.length} contas, ${brl0(e.billsTotal)}`} onClick=${() => go("contas")} />
+      <${NavRow} icon="contas" title="Contas fixas" sub=${`${d.bills.length} contas, ${brl0(e.forecast(e.next).bills)} em ${e.next.name}`} onClick=${() => go("contas")} />
       <${NavRow} icon="limites" title="Limites do dia a dia" sub=${e.limitsTotal > 0 ? `${brl0(e.limitsTotal)} por mês` : "Ainda sem limite"} onClick=${() => go("limites")} />
       <${NavRow} icon="parceiro" title=${d.partner ? partnerName() : "Dividir com alguém"} sub="Mesada, faturas e Pix em casal" onClick=${() => (d.partner ? go("parceiro") : openSheet("parceiro"))} />
       <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${d.cards.length === 1 ? "1 cartão" : `${d.cards.length} cartões`} onClick=${() => go("cartoes")} />

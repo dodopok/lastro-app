@@ -32,7 +32,7 @@ struct MonthScreen: View {
                     if store.data.partner != nil {
                         NavRow(title: store.partnerName, sub: "Mesada, faturas e Pix", symbol: "gift") { router.go(.parceiro) }
                     }
-                    NavRow(title: "Cartões e dívidas", sub: "\(BRL.rounded(store.data.bills.filter { $0.category == .dividas }.sum(\.amount))) de dívidas por mês", symbol: "creditcard") { router.go(.cartoes) }
+                    NavRow(title: "Cartões e dívidas", sub: "\(BRL.rounded(store.data.bills.filter { $0.category == .dividas }.sum { store.engine.amount(of: $0, in: store.engine.next) })) de dívidas em \(store.engine.next.name)", symbol: "creditcard") { router.go(.cartoes) }
                 }
             }
             .padding(.bottom, 40)

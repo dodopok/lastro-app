@@ -22,7 +22,7 @@ struct SettingsScreen: View {
             }
             Block("Seu dinheiro", top: 12) {
                 NavRow(title: "Entradas", sub: "\(BRL.rounded(e.income(in: e.next))) em \(e.next.name)", symbol: "wallet.bifold") { router.go(.entradas) }
-                NavRow(title: "Contas fixas", sub: "\(d.bills.count) contas, \(BRL.rounded(e.billsTotal))", symbol: "calendar.badge.checkmark") { router.tab = .contas }
+                NavRow(title: "Contas fixas", sub: "\(d.bills.count) contas, \(BRL.rounded(e.forecast(e.next).bills)) em \(e.next.name)", symbol: "calendar.badge.checkmark") { router.tab = .contas }
                 NavRow(title: "Limites do dia a dia", sub: e.limitsTotal.cents > 0 ? "\(BRL.rounded(e.limitsTotal)) por mês" : "Ainda sem limite", symbol: "slider.horizontal.3") { router.go(.limites) }
                 if d.partner != nil {
                     NavRow(title: store.partnerName, sub: "Mesada, faturas e Pix", symbol: "gift") { router.go(.parceiro) }

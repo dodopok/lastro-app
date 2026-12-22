@@ -6,11 +6,15 @@ import SwiftUI
 
 struct IncomesScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openSheet) private var openSheet
 
     var body: some View {
         let e = store.engine
         Page("Entradas") {
-            Lead("O que está ligado conta no plano de \(e.next.name).")
+            Lead("O que está ligado conta no plano de \(e.next.name). Mudou o salário ou o emprego? Toque na entrada.")
+            ForEach(store.data.incomes) { i in
+                if let now = e.drift(of: i) { drift(i, now) }
+            }
             VStack(alignment: .leading, spacing: 0) { IncomeList(cycle: e.next) }.padding(.horizontal, 20).padding(.top, 20)
             Block("O que o banco mostrou", note: "Últimos recebimentos de cada uma.") {
                 ForEach(store.data.incomes) { i in
@@ -18,7 +22,41 @@ struct IncomesScreen: View {
                     Row(minHeight: 60) { TwoLines(title: i.name, sub: h.isEmpty ? "Ainda não apareceu" : h.joined(separator: ", ")) }
                 }
             }
+            if !e.unclaimed.isEmpty {
+                Block("Chegou mais de uma vez", note: "Se é uma renda sua, eu passo a reconhecer. Se é empréstimo ou devolução, deixe como está.") {
+                    ForEach(e.unclaimed.prefix(5)) { sender($0) }
+                }
+            }
         }
+    }
+
+    /// O banco mostrou outro valor duas vezes seguidas.
+    private func drift(_ i: Income, _ now: Money) -> some View {
+        let next = store.engine.next
+        return Block(top: 16) {
+            Tip("**\(i.name)** está em \(BRL.format(i.amount(at: next.key))), mas os dois últimos vieram diferentes. O mais recente foi **\(BRL.format(now))**.") {
+                Button("Usar \(BRL.format(now))") {
+                    store.change("\(i.name): \(BRL.format(now)) a partir de \(next.name)") { d in
+                        guard let k = d.incomes.firstIndex(where: { $0.id == i.id }) else { return }
+                        d.incomes[k].changes = (d.incomes[k].changes ?? [:]).merging([next.key: now]) { $1 }
+                    }
+                }
+                .buttonStyle(.big(.quiet, height: 50))
+            }
+        }
+    }
+
+    private func sender(_ s: Engine.Sender) -> some View {
+        let pattern = s.pattern.replacingOccurrences(of: "TRANSFERENCIA RECEBIDA - ", with: ""), name = Norm.title(pattern)
+        let last = s.list.map(\.day).max() ?? store.engine.today
+        return Button {
+            var i = Income(name: name, amount: .zero, rule: .day(last.day), matchers: [pattern], tolerance: 0)
+            i.variable = true
+            openSheet(.novaEntrada(i))
+        } label: {
+            Row { TwoLines(title: name, sub: "\(s.list.count) vezes, a última em \(last.long)"); Amount(BRL.format(s.total)) }
+        }
+        .buttonStyle(.press)
     }
 }
 
@@ -142,10 +180,10 @@ struct CardsScreen: View {
             Block("Parcelas no Pix e boleto", note: installments.isEmpty ? "Nenhuma neste mês." : "Levam \(BRL.rounded(e.average(.parcelas))) por mês, em média.", top: 14) {
                 ForEach(installments, id: \.0) { PairRow($0.0, BRL.format($0.1)) }
             }
-            Block("Dívidas", note: debts.isEmpty ? "Nenhuma conta marcada como dívida." : "\(BRL.rounded(debts.sum(\.amount))) por mês.") {
+            Block("Dívidas", note: debts.isEmpty ? "Nenhuma conta marcada como dívida." : "\(BRL.rounded(debts.sum { e.amount(of: $0, in: e.next) })) em \(e.next.name).") {
                 ForEach(debts) { b in
-                    Button { openSheet(.conta(b.id)) } label: {
-                        Row { TwoLines(title: b.name, sub: debtSub(b)); Amount(BRL.format(b.amount)) }
+                    Button { router.go(.divida(b.id)) } label: {
+                        Row { TwoLines(title: b.name, sub: debtSub(b)); Amount(BRL.format(e.amount(of: b, in: e.next))) }
                     }
                     .buttonStyle(.press)
                 }
@@ -160,6 +198,10 @@ struct CardsScreen: View {
     }
 
     private func debtSub(_ b: Bill) -> String {
+        if b.hasItems {
+            let t = store.engine.tab(of: b)
+            return t.end.map { "Faltam \(BRL.rounded(t.left)), até \(MonthKey.name($0)) de \(MonthKey.year($0))" } ?? "Nada parcelado em aberto"
+        }
         guard let left = b.debtLeft, left.cents > 0, b.amount.cents > 0 else { return "Diga quanto falta pra eu calcular o fim" }
         let n = Int((Double(left.cents) / Double(b.amount.cents)).rounded(.up))
         let end = store.engine.cycle(n)

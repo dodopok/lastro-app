@@ -1,6 +1,6 @@
 // Conferir: uma pergunta por vez, com a resposta mais provável já em destaque.
-import { answer, brl, brl0, CATEGORIES, full, isOut, label, long, questionKind } from "../kit.js";
-import { S, allowance, billOf, catName, change, go, partnerName } from "../state.js";
+import { amountIn, answer, brl, brl0, CATEGORIES, full, isOut, label, long, questionKind } from "../kit.js";
+import { S, allowance, billOf, catName, change, go, incomeOf, partnerName } from "../state.js";
 import { CategoryChips, Icon, Switch, html, still, useEffect, useRef, useState } from "../ui.js";
 
 const option = (title, detail, toast, more = {}) => ({ title, detail, toast, ...more });
@@ -13,6 +13,13 @@ function ask(t) {
     return { title: `Isso é ${name}?`, detail: `O combinado é ${brl(b?.amount ?? 0)} e saíram ${brl(v)}.`, options: [
       option(`Sim, é ${name}`, "Marca a conta como paga", `${name}: pago`, { primary: true, billId: b?.id }),
       option("Não, é outra coisa", `Fica em ${CATEGORIES[category]}, separado da conta`, "Ficou separado", { category })] };
+  }
+  if (kind === "incomeChange") {
+    const i = incomeOf(t.question.incomeChange.incomeId), name = i?.name ?? "essa entrada", usual = i ? amountIn(i, S.engine.next.key) : 0;
+    return { title: `${name} mudou de valor?`, detail: `O combinado é ${brl(usual)} e caíram ${brl(v)}.`, once: true, options: [
+      option("Sim, agora é esse valor", "Vale deste mês em diante", `${name}: ${brl(v)}`, { primary: true, incomeId: i?.id, change: "always" }),
+      option("Só desta vez", "No mês que vem volta ao combinado", `${name}: diferente só neste mês`, { incomeId: i?.id, change: "once" }),
+      option("É outro dinheiro", "Soma na renda, separado do salário", "Entrou como renda", { category: "renda" })] };
   }
   if (kind === "partnerPix") return partner(t, v);
   if (kind === "split") {
