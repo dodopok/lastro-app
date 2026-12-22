@@ -66,6 +66,11 @@ import Testing
             let c = e.cycle(o)
             add("paga com \(c.key)", e.bills(in: c).map { "\($0.id):\(e.payer(of: $0, in: c)?.id ?? "-")" }.joined(separator: ","))
         }
+        for o in -1...2 {
+            let c = e.cycle(o)
+            add("vence \(c.key)", d.bills.map { "\($0.id):\(e.dueDate(of: $0, in: c)?.iso ?? "-"):\(describe(e.state(of: $0, in: c)))" }.joined(separator: ","))
+        }
+        add("ficou", e.carried.map { "\($0.cycle.key) \($0.bills.map(\.id).joined(separator: ","))" } ?? "-")
         add("sem dono", e.unclaimed.map { "\($0.pattern) \($0.list.count) \($0.total.cents)" }.joined(separator: ","))
         add("cai", d.incomes.map { i in let x = e.due(i); return "\(i.id):\(x.cycle.key):\(x.amount.cents):\(x.gap)" }.joined(separator: ","))
         add("mudou", d.incomes.map { "\(e.drift(of: $0)?.cents ?? 0)" }.joined(separator: ","))
@@ -74,6 +79,14 @@ import Testing
         add("cabe", (0...3).map { e.fitLimits(e.cycle($0)).map { l in Category.flexible.map { "\(l[$0]!.cents)" }.joined(separator: ",") } ?? "-" }.joined(separator: " "))
         add("perguntas", "\(e.questions.count) \(e.understood)")
         return out
+    }
+
+    static func describe(_ s: Engine.BillState) -> String {
+        switch s {
+        case .paid(let m, let day): "paid \(m.cents) \(day?.iso ?? "-")"
+        case .skipped: "skipped"
+        case .open: "open"
+        }
     }
 
     static func describe(_ t: Transaction, _ all: [String: Transaction]) -> String {
@@ -133,11 +146,23 @@ import Testing
                   entry("m6", Day(2026, 12, 18), -60_000, "RENEGOCIACAO BANCO"), entry("m7", Day(2026, 12, 18), -9_000, "IFD*AMERICANAS S.A")])
     }
 
+    /// O salário cai dias antes do previsto, com contas de dezembro ainda por vencer.
+    static func early(_ d: inout AppData) {
+        let main = d.incomes.first { $0.id == d.settings.anchorIncomeId } ?? d.incomes[0]
+        d.bills.append(Bill(id: "seguro", name: "Seguro", category: .casa, amount: Money(cents: 12_345), incomeId: main.id, matchers: ["SEGURADORA LUA"]))
+        d.bills[d.bills.count - 1].dueDay = 24
+        d.ingest([(-12_345, "PAG BOLETO SEGURADORA LUA"), (main.amount.cents, "TED RECEBIDA \(main.matchers[0])")].enumerated().map { n, x in
+            BankEntry(providerId: "e\(n)", day: Day(2026, 12, 23), amount: Money(cents: x.0), raw: x.1, source: .banco, createdAt: Date(timeIntervalSince1970: 1_790_000_000))
+        })
+    }
+
     static func make() -> Golden {
-        let days = [(Day(2026, 12, 21), false), (Day(2027, 1, 4), false), (Day(2026, 7, 15), false), (Day(2026, 12, 22), true)]
-        let cases = days.map { today, changed in
+        let days = [(Day(2026, 12, 21), false, false), (Day(2027, 1, 4), false, false), (Day(2026, 7, 15), false, false), (Day(2026, 12, 22), true, false),
+                    (Day(2026, 12, 24), true, true)]
+        let cases = days.map { today, changed, soon in
             var d = DemoData.make(today: today)
             if changed { change(&d) }
+            if soon { early(&d) }
             // Os ids nascem aleatórios. Aqui precisam ser sempre os mesmos.
             let ids = Dictionary(uniqueKeysWithValues: d.transactions.map { ($0.id, $0.providerId ?? $0.id) })
             for i in d.transactions.indices {

@@ -21,7 +21,7 @@ enum Notifier {
         center.removePendingNotificationRequests(withIdentifiers: ["conferir", "preparar", "autorizacao", "semana"] + due)
         for b in e.data.bills {
             // Na véspera, no dia e uma semana depois. Pagou, os três somem.
-            guard let (c, day) = [e.current, e.next].lazy.compactMap({ c in e.dueDate(of: b, in: c).map { (c, $0) } }).first(where: { e.state(of: b, in: $0.0) == .open && $0.1 >= e.today.adding(days: -7) }) else { continue }
+            guard let (c, day) = [e.pending(b), e.current, e.next].lazy.compactMap({ c in e.dueDate(of: b, in: c).map { (c, $0) } }).first(where: { e.state(of: b, in: $0.0) == .open && $0.1 >= e.today.adding(days: -7) }) else { continue }
             let value = e.amount(of: b, in: c)
             guard value.cents > 0 else { continue }
             add("conta-\(b.id)-1", title: "\(b.name) vence amanhã", body: "São \(BRL.format(value)).", at: day.adding(days: -1).date(hour: 10))

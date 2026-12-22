@@ -29,10 +29,9 @@ extension Engine {
     public var alerts: [Alert] {
         struct One { var b: Bill, day: Day, days: Int, amount: Money, month: String }
         var late: [One] = [], due: [One] = [], out: [Alert] = []
-        let c = current, before = currentIndex > 0 ? cycles[currentIndex - 1] : nil
+        let c = current, before = carried
         for b in data.bills {
-            // Do mês passado só cobra parcela que já estava anotada, para não inventar atraso.
-            let old = before.flatMap { p in b.itemsFrom.map { $0 <= p.key } == true ? p : nil }
+            let old = before.flatMap { p in p.bills.contains { $0.id == b.id } ? p.cycle : nil }
             for x in [old, c].compactMap({ $0 }) {
                 let value = amount(of: b, in: x)
                 guard let day = dueDate(of: b, in: x), value.cents > 0, state(of: b, in: x) == .open else { continue }
@@ -47,7 +46,7 @@ extension Engine {
         let all = late + due, total = all.sum(\.amount), has = max(.zero, balance) + coming(in: c)
         if !data.accounts.isEmpty, total > has {
             out.append(Alert(kind: .short, id: "short-\(c.key)", title: "Faltam \(BRL.rounded(total - has)) pro que vence antes do salário",
-                             body: "\(listed(all.map(\.b.name))): \(BRL.format(total)). Você tem \(BRL.format(has)) até \(next.start.long)."))
+                             body: "\(listed(all.map(\.b.name).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })): \(BRL.format(total)). Você tem \(BRL.format(has)) até \(next.start.long)."))
         }
         for x in due.enumerated().filter({ $0.element.days <= 3 }).sorted(by: { ($0.element.days, $0.offset) < ($1.element.days, $1.offset) }).map(\.element) {
             let when = x.days == 0 ? "hoje" : x.days == 1 ? "amanhã" : "em \(x.days) dias"

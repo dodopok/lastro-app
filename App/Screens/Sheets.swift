@@ -101,14 +101,14 @@ struct BillSheet: View {
     var body: some View {
         let e = store.engine
         SheetBody(saved?.name ?? "Nova conta", sub: status) {
-            if let s = saved, e.state(of: s, in: e.current) == .open {
+            if let s = saved, e.state(of: s, in: e.pending(s)) == .open {
                 HStack(spacing: 10) {
                     if let p = s.pix, !p.isEmpty {
                         Button { UIPasteboard.general.string = p; store.say("Pix copiado"); dismiss() } label: { Label("Copiar Pix", systemImage: "doc.on.doc") }.buttonStyle(.big(height: 52))
                     }
                     Button("Já paguei") { mark(s, .paid, "\(s.name): paga") }.buttonStyle(.big(s.pix?.isEmpty == false ? .quiet : .primary, height: 52))
                 }
-                Button("Pular em \(e.current.name)") { mark(s, .skipped, "\(s.name) pulada em \(e.current.name)") }.buttonStyle(.big(.plain, height: 44))
+                Button("Pular em \(e.pending(s).name)") { mark(s, .skipped, "\(s.name) pulada em \(e.pending(s).name)") }.buttonStyle(.big(.plain, height: 44))
             }
             Field(label: "Nome", text: $b.name, prompt: "Internet, aluguel, escola")
             if b.hasItems {
@@ -158,12 +158,12 @@ struct BillSheet: View {
 
     private var status: String? {
         guard let s = saved else { return "Entra no plano de todo mês." }
-        let e = store.engine
-        switch e.state(of: s, in: e.current) {
+        let e = store.engine, c = e.pending(s)
+        switch e.state(of: s, in: c) {
         case .paid(let m, let day?): return "Paga em \(day.long): \(BRL.format(m))"
-        case .paid(_, nil): return "Você marcou como paga em \(e.current.name)"
-        case .skipped: return "Pulada em \(e.current.name)"
-        case .open: return "Em aberto em \(e.current.name)"
+        case .paid(_, nil): return "Você marcou como paga em \(c.name)"
+        case .skipped: return "Pulada em \(c.name)"
+        case .open: return "Em aberto em \(c.name)"
         }
     }
 
@@ -191,7 +191,7 @@ struct BillSheet: View {
     }
 
     private func mark(_ s: Bill, _ m: Bill.Mark, _ text: String) {
-        let key = store.engine.current.key
+        let key = store.engine.pending(s).key
         store.change(text) { d in if let i = d.bills.firstIndex(where: { $0.id == s.id }) { d.bills[i].marks[key] = m } }
         dismiss()
     }

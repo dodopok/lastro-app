@@ -35,7 +35,7 @@ function Transaction({ id }) {
 }
 
 function BillForm({ id }) {
-  const saved = billOf(id), e = S.engine, c = e.current;
+  const saved = billOf(id), e = S.engine, c = saved ? e.pending(saved) : e.current;
   const [b, set] = useDraft(() => {
     const x = saved ?? { id: newId(), name: "", category: "casa", amount: 0, matchers: [], marks: {}, incomeId: anchor()?.id };
     return { ...x, value: fieldText(x.amount), left: fieldText(x.debtLeft), hint: x.matchers.join(", "), pix: x.pix ?? "" };

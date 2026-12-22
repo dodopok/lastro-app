@@ -119,3 +119,45 @@ test("dívida sem nada no mês some das contas", () => {
   assert.deepEqual([0, 1, 2].map((n) => e.bills(e.cycle(n)).length), [1, 2, 1]);
   assert.deepEqual(e.open(e.current).map((b) => b.id), ["casa"]);
 });
+
+test("salário adiantado não some com o que vence depois, nem troca o mês do pagamento", () => {
+  const item = (first, count, amount) => [{ id: first, title: "Parcela", amount, count, first }];
+  const base = make((d) => {
+    d.bills = [bill("casa", "Imobiliaria", 200_000, { category: "casa", dueDay: 24 }),
+      bill("cedo", "Financeira Lua", 0, { dueDay: 7, items: item("2026-12", 10, 30_000), itemsFrom: "2026-12" }),
+      bill("tarde", "Financeira Sol", 0, { dueDay: 24, items: item("2026-12", 10, 40_000), itemsFrom: "2026-12" })];
+    d.accounts = [{ id: "c", name: "Conta", kind: "conta", balance: 1_000_000, balanceAt: "2026-12-23T12:00:00Z" }];
+    k.receive(d, { amount: 1_000_000, incomeId: "a", day: "2026-12-23", at: new Date("2026-12-23T11:00:00Z") });
+  });
+  const pay = (id, day, amount) => ({ id: id + day, day, amount: -amount, title: id, raw: id, category: "dividas", source: "banco", billId: id, ignored: false, edited: false, createdAt: `${day}T12:00:00Z` });
+  const at = (day, ...paid) => { const d = structuredClone(base); d.transactions = [...d.transactions, ...paid].sort((a, b) => (a.day < b.day ? -1 : 1)); return engine(d, day); };
+  const kinds = (e, id) => ["2026-12", "2027-01"].map((key) => e.state(e.data.bills.find((b) => b.id === id), e.cycles.find((c) => c.key === key)).kind);
+
+  let e = at("2026-12-23");
+  assert.equal(e.current.key, "2027-01");
+  assert.deepEqual(["2026-12", "2027-01"].map((key) => e.dueDate(e.data.bills[2], e.cycles.find((c) => c.key === key))), ["2026-12-24", "2027-01-25"]);
+  assert.deepEqual([e.carried.cycle.key, e.carried.bills.map((b) => b.id)], ["2026-12", ["casa", "cedo", "tarde"]]);
+  assert.equal(e.safe.openBills, 2 * 270_000);
+  assert.deepEqual(e.alerts.filter((a) => a.billId).map((a) => a.id), ["late-cedo-2026-12", "due-casa-2026-12", "due-tarde-2026-12"]);
+
+  // Pagar agora quita dezembro. A parcela de janeiro segue em aberto, e a segunda paga janeiro.
+  e = at("2026-12-26", pay("cedo", "2026-12-23", 30_000), pay("tarde", "2026-12-24", 40_000));
+  assert.deepEqual([kinds(e, "cedo"), kinds(e, "tarde")], [["paid", "open"], ["paid", "open"]]);
+  assert.deepEqual(e.carried.bills.map((b) => b.id), ["casa"]);
+  assert.equal(e.tab(e.data.bills[1]).difference, 0);
+  e = at("2027-01-08", pay("cedo", "2026-12-23", 30_000), pay("cedo", "2027-01-07", 30_000));
+  assert.deepEqual(kinds(e, "cedo"), ["paid", "paid"]);
+
+  // O que a pessoa marcou e o banco mostrou depois conta uma vez só.
+  base.bills[1].marks["2026-12"] = "paid";
+  assert.deepEqual(kinds(at("2026-12-24", pay("cedo", "2026-12-23", 30_000)), "cedo"), ["paid", "open"]);
+  // Pulou dezembro: o que sair agora já é de janeiro.
+  base.bills[1].marks["2026-12"] = "skipped";
+  assert.deepEqual(kinds(at("2026-12-24", pay("cedo", "2026-12-23", 30_000)), "cedo"), ["skipped", "paid"]);
+});
+
+test("mês passado sem pagamento não vira atraso numa conta comum", () => {
+  const e = engine(make((d) => { d.bills = [bill("casa", "Imobiliaria", 200_000, { dueDay: 10 })]; }), "2027-01-05");
+  assert.equal(e.current.key, "2027-01");
+  assert.equal(e.carried, null);
+});

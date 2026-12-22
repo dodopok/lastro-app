@@ -56,8 +56,9 @@ function BillRow({ b, c, isNext }) {
 const payWith = (name) => (name.startsWith("Salário") ? `Pagar com o s${name.slice(1)}` : `Pagar com ${name}`);
 
 export function Bills() {
-  const e = S.engine, [pick, setPick] = useState(null), isNext = pick ?? !e.open(e.current).length, c = isNext ? e.next : e.current, { incomes } = S.data, bills = e.bills(c);
+  const e = S.engine, [pick, setPick] = useState(null), old = e.carried, isNext = pick ?? !(old || e.open(e.current).length), c = isNext ? e.next : e.current, { incomes } = S.data, bills = e.bills(c);
   const open = isNext ? bills.filter((b) => b.marks[c.key] !== "skipped") : e.open(c), done = isNext ? [] : bills.filter((b) => e.state(b, c).kind !== "open");
+  const late = isNext || !old ? [] : old.bills, count = open.length + late.length, all = sum(open, (b) => e.billAmount(b, c)) + sum(late, (b) => e.billAmount(b, old.cycle));
   const group = (i, list) => {
     if (!list.length) return null;
     const total = sum(list, (b) => e.billAmount(b, c)), left = i ? e.incomeAmount(i, c) - total : 0, day = i && long(e.payday(i, c));
@@ -68,10 +69,10 @@ export function Bills() {
       <p class=${`small${isNext && left < 0 ? " red" : ""}`} style=${isNext && left < 0 ? { color: "var(--red)" } : null}>${note}</p>${list.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${c} isNext=${isNext} />`)}</section>`;
   };
   return html`<div class="page"><header class="dark head"><div class="top" style=${{ padding: 0 }}><h1 class="t1" tabindex="-1">Contas</h1><button class="round" aria-label="Nova conta" onClick=${() => openSheet("conta")}><${Icon} name="mais" size="22" /></button></div>
-      <p class="t2" style=${{ marginTop: "10px" }}>${open.length ? `${open.length === 1 ? "1 conta" : `${open.length} contas`}, ${brl0(sum(open, (b) => e.billAmount(b, c)))}` : bills.length ? `Tudo pago em ${c.name}` : "Nenhuma conta ainda"}</p>
+      <p class="t2" style=${{ marginTop: "10px" }}>${count ? `${count === 1 ? "1 conta" : `${count} contas`}, ${brl0(all)}` : bills.length ? `Tudo pago em ${c.name}` : "Nenhuma conta ainda"}</p>
       <p class="soft" style=${{ margin: "4px 0 16px" }}>${isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois."}</p>
       <div class="narrow"><${Segments} options=${[e.current.title, e.next.title]} selected=${isNext ? 1 : 0} onPick=${(i) => setPick(i === 1)} /></div></header>
-    <div class="grid">${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => e.payer(b, c)?.id === i.id)))}${group(null, open.filter((b) => !e.payer(b, c)))}
+    <div class="grid">${late.length > 0 && html`<${Block} title=${`Ficou de ${old.cycle.name}`} note="O salário virou o mês antes de você pagar.">${late.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${old.cycle} />`)}<//>`}${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => e.payer(b, c)?.id === i.id)))}${group(null, open.filter((b) => !e.payer(b, c)))}
     ${done.length > 0 && html`<${Block} title="Já resolvidas">${done.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${c} />`)}<//>`}</div>
     <${Block} top="16"><${AddRow} title="Outra conta" onClick=${() => openSheet("conta")} /><//></div>`;
 }

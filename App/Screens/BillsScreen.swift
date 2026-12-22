@@ -8,19 +8,22 @@ struct BillsScreen: View {
     @State private var showNext: Bool?
 
     private var e: Engine { store.engine }
-    private var isNext: Bool { showNext ?? e.open(in: e.current).isEmpty }
+    private var isNext: Bool { showNext ?? (e.carried == nil && e.open(in: e.current).isEmpty) }
     private var cycle: Cycle { isNext ? e.next : e.current }
 
     var body: some View {
         let c = cycle
         let open = isNext ? e.bills(in: c).filter { $0.marks[c.key] != .skipped } : e.open(in: c)
+        let old = isNext ? nil : e.carried
+        let count = open.count + (old?.bills.count ?? 0)
+        let total = open.sum { e.amount(of: $0, in: c) } + (old?.bills.sum { e.amount(of: $0, in: old!.cycle) } ?? .zero)
         let done = isNext ? [] : e.bills(in: c).filter { e.state(of: $0, in: c) != .open }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(open.isEmpty ? (store.data.bills.isEmpty ? "Nenhuma conta ainda" : "Tudo pago em \(c.name)")
-                         : "\(open.count == 1 ? "1 conta" : "\(open.count) contas"), \(BRL.rounded(open.sum { e.amount(of: $0, in: c) }))")
+                    Text(count == 0 ? (store.data.bills.isEmpty ? "Nenhuma conta ainda" : "Tudo pago em \(c.name)")
+                         : "\(count == 1 ? "1 conta" : "\(count) contas"), \(BRL.rounded(total))")
                         .font(.display(22, bold: true)).foregroundStyle(.white).contentTransition(.numericText())
                     Text(isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois.")
                         .font(.body(15)).foregroundStyle(Tone.onDark)
@@ -35,6 +38,9 @@ struct BillsScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(alignment: .bottom) { Tone.petrol.frame(height: 1400) }
 
+                if let old {
+                    Block("Ficou de \(old.cycle.name)", note: "O salário virou o mês antes de você pagar.") { ForEach(old.bills) { row($0, old.cycle) } }
+                }
                 ForEach(store.data.incomes.sorted { e.payday(of: $0, in: c) < e.payday(of: $1, in: c) }) { i in group(i, open.filter { e.payer(of: $0, in: c)?.id == i.id }, c) }
                 group(nil, open.filter { e.payer(of: $0, in: c) == nil }, c)
 
