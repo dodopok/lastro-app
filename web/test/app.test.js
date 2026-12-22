@@ -55,7 +55,9 @@ test("a leitura não leva nulo: o app não espera por ele", () => {
 /** Os aparelhos com um app antigo contam com estes campos. Pode acrescentar, nunca tirar. */
 test("nenhum campo some da leitura", () => {
   const v = makeView(golden.cases[3].data, golden.cases[3].today), month = v.months[v.cycles[v.now].key], has = (o, keys) => { for (const k of keys.split(" ")) assert.ok(k in o, k); };
-  has(v, "today now withData daysToNext cycles months safe balance limitsTotal limitsActive flexAverage averages suggested questions understood nextMonthsText pending lastPaid raised tabs due drift unclaimed invoices unlinked alerts advice paydays reminders news");
+  has(v, "today now withData daysToNext cycles months safe balance limitsTotal limitsActive flexAverage averages suggested questions understood nextMonthsText pending lastPaid raised tabs due drift unclaimed invoices unlinked alerts advice paydays reminders news pay");
+  has(v.pay, "now waiting soon loose later paid");
+  has([...v.pay.now, ...v.pay.later.flatMap((g) => g.list), ...v.pay.soon][0], "bill month amount note ready waits withAmount");
   has(v.cycles[0], "key start end year month received");
   has(month, "income received flexSpent forecast spent sent pix lines balances bills incomes");
   has(month.forecast, "income bills limits extras left");
@@ -180,4 +182,33 @@ test("o mesmo aviso mandado duas vezes vale uma, no dia em que chegou", async ()
   const { data } = (await call("GET", "/api/app")).body, days = (v) => data.transactions.filter((t) => t.amount === v).map((t) => t.day);
   assert.deepEqual(days(-4321), [addDays(dayOf(new Date()), -1)]);
   assert.deepEqual(days(-987), [dayOf(new Date())]);
+});
+
+test("a tela de pagar chega pronta, e pagar anota a saída", async () => {
+  const d = demo(), today = dayOf(new Date()), id = "conta-pix";
+  d.bills.push({ id, name: "Bia", category: "familia", amount: 5000, matchers: ["BIA"], marks: {}, pix: "bia@exemplo.com" });
+  const { rev } = (await call("GET", "/api/app")).body;
+  assert.equal((await call("PUT", "/api/dados", { base: rev, data: d })).status, 200);
+  const find = (v) => [...v.pay.now, ...v.pay.later.flatMap((g) => g.list)].find((x) => x.bill === id), x = find((await call("GET", "/api/app")).body.view);
+  assert.ok(x.ready && x.withAmount && x.code.includes("540550.00"));
+  const other = (await ask("pix", { code: x.code, amount: 7000 })).code;
+  assert.ok(other.includes("540570.00") && other.includes("bia@exemplo.com") && other.includes("BIA"));
+  assert.equal((await ask("pix", { code: "nada", amount: 7000 })).code, null);
+  assert.deepEqual((await ask("chave", { text: "bia@exemplo.com" })).options.map((o) => o.kind), ["chave"]);
+  assert.deepEqual((await ask("chave", { text: "nada" })).options, []);
+  assert.ok((await change({ action: "pagar", args: { billId: id, month: x.month, amount: -1, day: today } })).error);
+  const r = await change({ action: "pagar", args: { billId: id, month: x.month, amount: 7000, day: today } });
+  assert.equal(find(r.view), undefined);
+  assert.equal(r.view.pay.paid.find((p) => p.bill === id).amount, 7000);
+});
+
+test("a fatura do e-mail entra na leitura com o código dela, e avisa uma vez", () => {
+  const d = demo(), e = new Engine(d, TODAY), b = e.open(e.next)[0], due = addDays(e.next.start, 5);
+  const f = { id: "f1", billId: b.id, amount: 11840, due, sent: TODAY, code: "12345678901234567890123456789012345678901234567", payee: "Empresa" };
+  const v = makeView(d, TODAY, { invoices: [f, { ...f, id: "f2", billId: undefined }], mail: {} });
+  assert.equal(v.pay.loose, 1);
+  assert.equal(v.news.filter((n) => n.key.endsWith("fatura-f1")).length, 1);
+  assert.equal(v.news.filter((n) => n.key.endsWith("fatura-f2")).length, 0);
+  const x = v.pay.soon.find((p) => p.bill === b.id);
+  assert.deepEqual([x.amount, x.code, x.kind, x.withAmount], [f.amount, f.code, "boleto", false]);
 });

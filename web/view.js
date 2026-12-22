@@ -1,6 +1,8 @@
 // As contas prontas para o app do iPhone. O app não calcula nada: mostra o que sai daqui.
 // Um app antigo continua lendo respostas novas, então aqui só se acrescenta campo. Nunca tire, renomeie nem mude o tipo de um.
-import { CATEGORIES, Engine, FLEXIBLE, addDays, brl, brl0, dayAt, labelKey, long, round, rule, ruleKind, ruleNumber, sum, unlinkedCards, weekday, ymd } from "./public/kit.js";
+import { isPaid, payList } from "./public/pagar.js";
+import { toCopy } from "./public/pix.js";
+import { CATEGORIES, Engine, FLEXIBLE, addDays, brl, brl0, dayAt, isByHand, labelKey, long, round, rule, ruleKind, ruleNumber, sum, unlinkedCards, weekday, ymd } from "./public/kit.js";
 
 const ids = (list) => list.map((x) => x.id);
 /** Tira os vazios, para o app não receber nulo onde espera nada. */
@@ -64,14 +66,31 @@ function reminders(e) {
   return out;
 }
 
+/** A tela de pagar: cada conta com o valor e o texto pronto para colar no banco. */
+function paying(e, mail) {
+  const r = payList(e, mail), item = (x) => {
+    const c = toCopy(x.pix, { name: x.b.name, amount: x.amount });
+    return tidy({ bill: x.b.id, month: x.cycle.key, amount: x.amount, note: x.note, ready: x.ready, waits: x.waits, kind: c?.kind, code: c?.text, withAmount: c?.withAmount ?? false });
+  };
+  return {
+    now: r.now.map(item), waiting: r.waiting.map(item), soon: r.soon.map(item), loose: r.loose.length,
+    later: r.later.map((g) => ({ income: g.income.id, day: g.day, list: g.list.map(item) })),
+    paid: r.paid.map((x) => tidy({ bill: x.b.id, amount: x.amount, transaction: x.by?.id, note: !x.by ? "Você marcou como paga" : isByHand(x.by) ? "Espera o banco confirmar" : `Paga em ${long(x.by.day)}` })),
+  };
+}
+
 /** O que acabou de mudar. O app avisa cada chave uma vez só. */
-function news(e) {
+function news(e, invoices = []) {
   const d = e.data, out = [], add = (key, title, body) => out.push({ key: `${e.current.key}|${key}`, title, body });
   for (const i of d.incomes) {
     const got = d.transactions.filter((t) => t.incomeId === i.id && !t.ignored && t.day === e.today);
     if (!got.length) continue;
     const owed = sum(e.open(e.current).filter((b) => e.payer(b, e.current)?.id === i.id), (b) => e.billAmount(b, e.current));
     add(`caiu-${i.id}-${e.today}`, `${i.name} caiu: ${brl0(sum(got, (t) => t.amount))}`, owed > 0 ? `Separe ${brl0(owed)} pras contas desta entrada antes de gastar.` : "Já entrou no plano do mês.");
+  }
+  for (const f of invoices) {
+    const b = d.bills.find((x) => x.id === f.billId);
+    if (b && f.due >= e.today && !isPaid(e, f)) add(`fatura-${f.id}`, `Chegou a fatura: ${b.name}`, `São ${brl(f.amount)}, com vencimento em ${long(f.due)}. O código já está pronto pra copiar.`);
   }
   for (const a of e.alerts) if (a.kind === "short" || (a.kind === "pace" && d.settings.limitAlert)) add(a.id, a.title, a.body);
   if (d.settings.limitAlert) {
@@ -82,7 +101,8 @@ function news(e) {
   return out;
 }
 
-export function makeView(data, today) {
+/** `mail` traz as faturas que chegaram por e-mail: { invoices, mail }. */
+export function makeView(data, today, mail = {}) {
   const e = new Engine(data, today), past = new Set(e.withData), carried = e.carried;
   const near = e.cycles.slice(Math.max(0, e.index - 1), e.index + AHEAD + 1), shown = e.cycles.filter((c) => past.has(c) || near.includes(c));
   return tidy({
@@ -104,6 +124,6 @@ export function makeView(data, today) {
     drift: by(data.incomes, (i) => e.drift(i)),
     unclaimed: e.unclaimed.map((u) => ({ pattern: u.pattern, list: ids(u.list), total: u.total })),
     invoices: by(data.cards, (c) => { const i = e.invoice(c); return i && { closes: i.closes, due: i.due, purchases: ids(i.purchases), total: i.total, committed: e.committed(c) }; }),
-    unlinked: ids(unlinkedCards(data)), alerts: e.alerts, advice: advice(e), paydays: paydays(e, near), reminders: reminders(e), news: news(e),
+    unlinked: ids(unlinkedCards(data)), alerts: e.alerts, advice: advice(e), paydays: paydays(e, near), reminders: reminders(e), news: news(e, mail.invoices), pay: paying(e, mail),
   });
 }

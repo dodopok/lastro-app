@@ -3,7 +3,7 @@ import { brl, long, toPay } from "./kit.js";
 import { readPix } from "./pix.js";
 
 /** A fatura já foi paga quando saiu o mesmo valor, para a mesma conta, depois que ela chegou. */
-const isPaid = (e, f) => e.data.transactions.some((t) => t.billId === f.billId && !t.ignored && t.day >= f.sent && t.amount === -f.amount);
+export const isPaid = (e, f) => e.data.transactions.some((t) => t.billId === f.billId && !t.ignored && t.day >= f.sent && t.amount === -f.amount);
 
 /** O que a linha diz do Pix guardado. */
 function note(pix, f, waits) {

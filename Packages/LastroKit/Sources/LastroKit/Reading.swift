@@ -78,6 +78,30 @@ public struct Reading: Decodable, Equatable, Sendable {
         var dry: [Dry]?
     }
 
+    /// O que há para pagar, com o texto pronto para colar no banco.
+    struct Pay: Decodable, Equatable, Sendable {
+        struct Item: Decodable, Equatable, Sendable {
+            var bill: String
+            var month: String
+            var amount: Money
+            var note: String
+            var ready: Bool
+            var waits: Bool
+            var kind: String?
+            var code: String?
+            var withAmount: Bool
+        }
+        struct Group: Decodable, Equatable, Sendable { var income: String; var day: Day; var list: [Item] }
+        struct Done: Decodable, Equatable, Sendable { var bill: String; var amount: Money; var transaction: String?; var note: String }
+        var now: [Item]
+        var waiting: [Item]
+        var soon: [Item]
+        var later: [Group]
+        var paid: [Done]
+        /// Faturas que chegaram e ainda não têm conta.
+        var loose: Int
+    }
+
     /// Um lembrete para o iPhone agendar. Vale a primeira hora que ainda não passou.
     public struct Reminder: Decodable, Equatable, Sendable {
         public var id: String
@@ -123,6 +147,8 @@ public struct Reading: Decodable, Equatable, Sendable {
     var alerts: [Alert]
     var advice: [Tip]
     var paydays: [String: [String: Day]]
+    /// Falta na leitura que uma versão anterior guardou.
+    var pay: Pay?
     public var reminders: [Reminder]
     public var news: [News]
 
@@ -133,7 +159,7 @@ public struct Reading: Decodable, Equatable, Sendable {
         return Reading(today: today, now: 0, cycles: [span(first, second), span(second, third)], withData: [], daysToNext: max(1, today.days(until: second)), months: [:],
                        safe: .init(perDay: .zero, reason: .empty, openBills: .zero), balance: .zero, limitsTotal: .zero, limitsActive: false, flexAverage: .zero, averages: [:],
                        suggested: [:], questions: [], understood: 0, nextMonthsText: "", carried: nil, pending: [:], lastPaid: [:], raised: [], tabs: [:], due: [:], drift: [:],
-                       unclaimed: [], invoices: [:], unlinked: [], alerts: [], advice: [], paydays: [:], reminders: [], news: [])
+                       unclaimed: [], invoices: [:], unlinked: [], alerts: [], advice: [], paydays: [:], pay: nil, reminders: [], news: [])
     }
 }
 

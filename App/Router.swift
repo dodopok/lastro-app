@@ -5,7 +5,7 @@ import SwiftUI
 enum AppTab: Hashable { case hoje, extrato, contas, mes }
 
 enum Route: Hashable {
-    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web
+    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web, pagar
     case cartao(String)
     case divida(String)
 }
@@ -27,6 +27,8 @@ enum Sheet: Identifiable, Hashable {
     case parceiro
     case dinheiro
     case recebi
+    /// O Pix de uma conta.
+    case pix(String)
 
     var id: Self { self }
 }
@@ -49,6 +51,16 @@ final class Router {
     var extrato: [Route] = []
     var contas: [Route] = []
     var mes: [Route] = []
+
+    /// A tela de pagar já está aberta nesta aba.
+    var showsPay: Bool {
+        switch tab {
+        case .hoje: hoje.last == .pagar
+        case .extrato: extrato.last == .pagar
+        case .contas: contas.last == .pagar
+        case .mes: mes.last == .pagar
+        }
+    }
 
     func go(_ r: Route) {
         cover = nil
@@ -130,6 +142,7 @@ struct Host: ViewModifier {
                 case .parceiro: PartnerSheet()
                 case .dinheiro: CashSheet()
                 case .recebi: ReceivedSheet()
+                case .pix(let id): PixSheet(id: id)
                 }
             }
     }

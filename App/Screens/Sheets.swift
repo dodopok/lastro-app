@@ -112,11 +112,13 @@ struct BillSheet: View {
         let e = store.engine
         SheetBody(saved?.name ?? "Nova conta", sub: status) {
             if let s = saved, e.state(of: s, in: e.pending(s)) == .open {
+                // O código que o servidor fez leva o valor do mês. Sem ele, vai o que está guardado.
+                let ready = e.payment(for: s), code = ready?.code ?? (ready?.waits == true || s.pix?.isEmpty != false ? nil : s.pix)
                 HStack(spacing: 10) {
-                    if let p = s.pix, !p.isEmpty {
+                    if let p = code {
                         Button { UIPasteboard.general.string = p; store.say("Pix copiado"); dismiss() } label: { Label("Copiar Pix", systemImage: "doc.on.doc") }.buttonStyle(.big(height: 52))
                     }
-                    Button("Já paguei") { mark(s, .paid, "\(s.name): paga") }.buttonStyle(.big(s.pix?.isEmpty == false ? .quiet : .primary, height: 52))
+                    Button("Já paguei") { mark(s, .paid, "\(s.name): paga") }.buttonStyle(.big(code == nil ? .primary : .quiet, height: 52))
                 }
                 Button("Pular em \(e.pending(s).name)") { mark(s, .skipped, "\(s.name) pulada em \(e.pending(s).name)") }.buttonStyle(.big(.plain, height: 44))
             }
@@ -520,6 +522,7 @@ struct PartnerSheet: View {
 /// Dinheiro que já caiu na conta e o Meu Pluggy ainda não mostrou.
 struct ReceivedSheet: View {
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var id: String?
     @State private var amount = Money.zero
@@ -598,9 +601,16 @@ struct ReceivedSheet: View {
     }
 
     private func save() {
+        let known = income != nil
         store.change("\(income?.name ?? (title.isEmpty ? "Recebimento" : title)): \(BRL.format(amount))",
                      action: .receive(amount: amount, incomeId: id, name: title, day: day))
         dismiss()
+        // Salário na conta: a hora de pagar é agora, antes de gastar.
+        guard known, !router.showsPay else { return }
+        Task {
+            await store.flush()
+            if !store.engine.payNow.isEmpty, !router.showsPay { router.go(.pagar) }
+        }
     }
 }
 

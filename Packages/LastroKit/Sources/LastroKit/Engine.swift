@@ -119,6 +119,77 @@ public struct Engine: Sendable {
         }
     }
 
+    // MARK: Pagar
+
+    public struct Payment: Identifiable, Equatable, Sendable {
+        public var bill: Bill
+        public var cycle: Cycle
+        public var amount: Money
+        public var note: String
+        /// Tem um código que dá para copiar.
+        public var ready: Bool
+        /// Espera a fatura chegar por e-mail.
+        public var waits: Bool
+        /// O texto para colar no banco.
+        public var code: String?
+        public var isBoleto: Bool
+        /// O código já leva o valor. Mudou o valor, o servidor precisa fazer outro.
+        public var withAmount: Bool
+        public var id: String { "\(bill.id)|\(cycle.key)" }
+    }
+
+    public struct PayLater: Identifiable, Equatable, Sendable {
+        public var income: Income
+        public var day: Day
+        public var list: [Payment]
+        public var id: String { income.id }
+    }
+
+    public struct Settled: Identifiable, Equatable, Sendable {
+        public var bill: Bill
+        public var amount: Money
+        public var transactionId: String?
+        public var note: String
+        public var id: String { bill.id }
+    }
+
+    public var payNow: [Payment] { payments(reading.pay?.now) }
+    public var payWaiting: [Payment] { payments(reading.pay?.waiting) }
+    /// As do próximo salário, para guardar o Pix antes.
+    public var paySoon: [Payment] { payments(reading.pay?.soon) }
+    public var payLater: [PayLater] {
+        (reading.pay?.later ?? []).compactMap { g in
+            let list = payments(g.list)
+            guard !list.isEmpty, let i = data.incomes.first(where: { $0.id == g.income }) else { return nil }
+            return PayLater(income: i, day: g.day, list: list)
+        }
+    }
+    /// As que o servidor já viu pagas e as que a pessoa acabou de marcar.
+    public var settled: [Settled] {
+        guard let p = reading.pay else { return [] }
+        let done = p.paid.compactMap { x in find(bill: x.bill).map { Settled(bill: $0, amount: x.amount, transactionId: x.transaction, note: x.note) } }
+        let marked = (p.now + p.waiting + p.later.flatMap(\.list)).filter { $0.month == current.key }.compactMap { x -> Settled? in
+            guard let b = find(bill: x.bill), b.marks[x.month] == .paid, !done.contains(where: { $0.id == b.id }) else { return nil }
+            return Settled(bill: b, amount: x.amount, transactionId: nil, note: "Você marcou como paga")
+        }
+        return done + marked
+    }
+    /// Faturas que chegaram por e-mail e ninguém disse de que conta são.
+    public var looseInvoices: Int { reading.pay?.loose ?? 0 }
+    /// O código da conta no mês em que ela precisa de atenção.
+    public func payment(for b: Bill) -> Payment? {
+        let key = pending(b).key
+        return (payNow + payWaiting + payLater.flatMap(\.list) + paySoon).first { $0.bill.id == b.id && $0.cycle.key == key }
+    }
+
+    private func find(bill id: String) -> Bill? { data.bills.first { $0.id == id } }
+    private func payments(_ list: [Reading.Pay.Item]?) -> [Payment] {
+        (list ?? []).compactMap { x in
+            guard let b = find(bill: x.bill), let c = cycle(key: x.month), state(of: b, in: c) == .open else { return nil }
+            return Payment(bill: b, cycle: c, amount: x.amount, note: x.note, ready: x.ready, waits: x.waits, code: x.code, isBoleto: x.kind == "boleto", withAmount: x.withAmount)
+        }
+    }
+
     // MARK: Entradas
 
     /// Entrada que varia só conta depois que cai.

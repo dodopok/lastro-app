@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BillsScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.openSheet) private var openSheet
     /// Vazio escolhe sozinho: o mês atual enquanto houver conta aberta.
     @State private var showNext: Bool?
@@ -31,6 +32,9 @@ struct BillsScreen: View {
                         withAnimation(Motion.card) { showNext = i == 1 }
                     }
                     .padding(.top, 12)
+                    if !isNext, !e.payNow.isEmpty {
+                        Button { router.go(.pagar) } label: { Label("Pagar uma por uma", systemImage: "doc.on.doc") }.buttonStyle(.big(.white, height: 50)).padding(.top, 12)
+                    }
                 }
                 .monospacedDigit()
                 .padding(.horizontal, 20)
@@ -47,7 +51,10 @@ struct BillsScreen: View {
                 if !done.isEmpty {
                     Block("Já resolvidas") { ForEach(done) { row($0, c) } }
                 }
-                Block(top: 16) { AddRow(title: "Outra conta") { openSheet(.conta(nil)) } }
+                Block(top: 16) {
+                    NavRow(title: "Pagar as contas", sub: "Guarde o Pix de cada uma e só copie no dia", symbol: "doc.on.doc") { router.go(.pagar) }
+                    AddRow(title: "Outra conta") { openSheet(.conta(nil)) }
+                }
             }
             .padding(.bottom, 40)
         }

@@ -123,25 +123,28 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
   timer.unref();
 
   const invoices = () => (store.get("faturas") ?? []).filter((f) => !f.skip);
+  const mailbox = () => ({ invoices: invoices(), mail: store.sessions().some((s) => s.kind === "fatura") ? store.get("faturas-script") ?? {} : null });
   const status = () => {
     const keys = store.get("pluggy"), last = store.get("sync");
     return { rev: store.rev, pluggy: keys ? { items: keys.items, clientId: keys.clientId, at: last?.at ?? null, error: last?.error ?? null } : null,
       notices: store.sessions().some((s) => s.kind === "aviso"),
-      invoices: invoices(), mail: store.sessions().some((s) => s.kind === "fatura") ? store.get("faturas-script") ?? {} : null };
+      ...mailbox() };
   };
 
   // MARK: App do iPhone
 
   // Uma versão nova do servidor pode mudar a conta sem mudar os dados, então o código também faz parte da marca.
-  const build = digest(["./public/kit.js", "./public/merchants.js", "./view.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\0")).toString("base64url").slice(0, 10);
+  const build = digest(["./public/kit.js", "./public/merchants.js", "./public/pagar.js", "./public/pix.js", "./view.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\0")).toString("base64url").slice(0, 10);
   const banks = () => ({ on: !!store.get("pluggy"), error: store.get("sync")?.error ?? null });
 
   /** Os dados e as contas prontas. Se o app já tem esta leitura, volta só a marca. */
   function reading(mark = null) {
-    const today = dayOf(new Date()), now = `${store.rev}.${today}.${build}`;
+    const today = dayOf(new Date()), post = mailbox();
+    // As faturas ficam fora dos dados, então também fazem parte da marca.
+    const now = `${store.rev}.${today}.${build}.${digest(JSON.stringify([post.invoices, !!post.mail])).toString("base64url").slice(0, 10)}`;
     if (mark === now) return { mark: now, banks: banks() };
     const { rev, data } = store.latest(), d = data ?? emptyData();
-    return { mark: now, rev, data: d, view: makeView(d, today), banks: banks() };
+    return { mark: now, rev, data: d, view: makeView(d, today, post), banks: banks() };
   }
 
   /** Muda e confere: o que sai daqui precisa continuar abrindo. */
@@ -151,7 +154,7 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     change((d) => {
       result = body(d);
       if (!readData(d)) throw new Problem("Não entendi essa mudança.");
-      makeView(d, dayOf(new Date()));
+      makeView(d, dayOf(new Date()), mailbox());
     });
     return { before, result: result ?? null, ...reading() };
   }

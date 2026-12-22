@@ -1,6 +1,7 @@
 // Os avisos que chegam no celular: escolhe o que vale avisar, cifra e entrega (Web Push, RFC 8291 e 8292). Sem dependências.
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
 import { CATEGORIES, FLEXIBLE, brl, brl0, addDays, counts, long, sum, weekday } from "./public/kit.js";
+import { isPaid } from "./public/pagar.js";
 
 const b64 = (b) => Buffer.from(b).toString("base64url"), raw = (s) => Buffer.from(s, "base64url");
 /** Os serviços de aviso da Apple, do Google, da Mozilla e da Microsoft. O servidor não escreve para nenhum outro endereço. */
@@ -76,7 +77,7 @@ export function notesFor(e, hour, invoices = []) {
   }
   for (const f of invoices) {
     const b = e.data.bills.find((x) => x.id === f.billId);
-    if (f.due < e.today || (b && e.state(b, e.pending(b)).kind !== "open")) continue;
+    if (f.due < e.today || (b && isPaid(e, f))) continue;
     add(`fatura-${f.id}`, `Chegou a fatura: ${b?.name ?? (f.payee || f.from)}`, `São ${brl(f.amount)}, com vencimento em ${long(f.due)}. ${b ? "O código já está pronto pra copiar." : "Diga de que conta ela é."}`, b ? "pagar" : "faturas");
   }
   for (const a of e.alerts) {

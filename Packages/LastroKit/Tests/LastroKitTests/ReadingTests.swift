@@ -54,6 +54,45 @@ enum Example {
         #expect(!e.with(d).open(in: c).contains { $0.id == b.id })
     }
 
+    /// O exemplo com uma conta na vez de pagar, no mês atual.
+    private func paying(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> Engine {
+        var o = try JSONSerialization.jsonObject(with: Example.raw) as! [String: Any], view = o["view"] as! [String: Any]
+        let e = Example.engine, b = e.open(in: e.next)[0]
+        view["pay"] = ["now": [["bill": b.id, "month": e.next.key, "amount": 5000, "note": "Pix", "ready": true, "waits": false, "kind": "chave", "code": "000201", "withAmount": true]],
+                       "waiting": [], "soon": [], "later": [], "paid": [], "loose": 2]
+        change(&view)
+        o["view"] = view
+        let s = try Snapshot.decode(JSONSerialization.data(withJSONObject: o))
+        return Engine(s.data, reading: s.view)
+    }
+
+    @Test func payListLeavesWhenMarked() throws {
+        let e = try paying(), x = e.payNow[0]
+        #expect(x.code == "000201" && x.withAmount && !x.isBoleto && x.amount == Money(cents: 5000))
+        #expect(e.looseInvoices == 2)
+        var d = e.data
+        d.bills[d.bills.firstIndex { $0.id == x.bill.id }!].marks[x.cycle.key] = .paid
+        #expect(e.with(d).payNow.isEmpty)
+    }
+
+    @Test func opensAReadingWithoutThePayList() throws {
+        let e = try paying { $0["pay"] = nil }
+        #expect(e.payNow.isEmpty && e.settled.isEmpty && e.looseInvoices == 0)
+    }
+
+    @Test func exampleHasThePayList() {
+        let e = Example.engine
+        #expect(!e.paySoon.isEmpty && !e.settled.isEmpty)
+        #expect(e.payment(for: e.paySoon[0].bill)?.id == e.paySoon[0].id || e.pending(e.paySoon[0].bill) != e.next)
+    }
+
+    @Test func payRequest() throws {
+        let raw = try JSON.encoder.encode(ChangeRequest(action: .pay(billId: "luz", month: "2026-12", amount: Money(cents: 14050), day: Day(2026, 12, 29))))
+        let o = try JSONSerialization.jsonObject(with: raw) as! [String: Any], args = o["args"] as! [String: Any]
+        #expect(o["action"] as? String == "pagar")
+        #expect(args["billId"] as? String == "luz" && args["month"] as? String == "2026-12" && args["amount"] as? Int == 14050 && args["day"] as? String == "2026-12-29")
+    }
+
     @Test func answeredQuestionLeavesTheQueue() {
         let e = Example.engine, i = e.data.transactions.firstIndex { $0.id == e.questions[0].id }!
         var d = e.data

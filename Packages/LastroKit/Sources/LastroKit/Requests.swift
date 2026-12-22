@@ -31,6 +31,7 @@ public enum Action: Encodable, Sendable {
     case claim(incomeId: String)
     case items(billId: String, items: [Bill.Item], month: String)
     case receive(amount: Money, incomeId: String?, name: String, day: Day)
+    case pay(billId: String, month: String, amount: Money, day: Day)
     case statement(text: String, cardId: String?)
     case replace(text: String, start: Bool)
 
@@ -41,6 +42,7 @@ public enum Action: Encodable, Sendable {
     private struct Claim: Encodable { var id: String }
     private struct Items: Encodable { var billId: String; var items: [Bill.Item]; var month: String }
     private struct Receive: Encodable { var amount: Money; var incomeId: String?; var name: String; var day: Day }
+    private struct Pay: Encodable { var billId: String; var month: String; var amount: Money; var day: Day }
     private struct Statement: Encodable { var text: String; var cardId: String? }
     private struct Replace: Encodable { var text: String; var start: Bool }
 
@@ -58,6 +60,7 @@ public enum Action: Encodable, Sendable {
         case .claim(let id): try put("reconhecer", Claim(id: id))
         case .items(let id, let items, let month): try put("compras", Items(billId: id, items: items, month: month))
         case .receive(let amount, let id, let name, let day): try put("recebi", Receive(amount: amount, incomeId: id, name: name, day: day))
+        case .pay(let id, let month, let amount, let day): try put("pagar", Pay(billId: id, month: month, amount: amount, day: day))
         case .statement(let text, let card): try put("importar", Statement(text: text, cardId: card))
         case .replace(let text, let start): try put("trocar", Replace(text: text, start: start))
         }
@@ -106,6 +109,23 @@ public struct NotedAnswer: Decodable, Equatable, Sendable {
         public var same: Bool
     }
     public var noted: Noted?
+}
+
+/// O texto para colar no banco com outro valor.
+public struct CodeAnswer: Decodable, Equatable, Sendable { public var code: String? }
+
+/// Que chave ou código é este. Onze números podem servir de CPF e de celular: vêm os dois.
+public struct KeyAnswer: Decodable, Equatable, Sendable {
+    public struct Option: Decodable, Equatable, Sendable, Identifiable {
+        public var kind: String
+        public var name: String
+        /// Como guardar na conta.
+        public var save: String
+        /// O que esperar deste tipo.
+        public var what: String
+        public var id: String { kind }
+    }
+    public var options: [Option]
 }
 
 /// Como o servidor leu o texto de um aviso.

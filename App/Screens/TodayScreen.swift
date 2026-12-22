@@ -121,6 +121,10 @@ struct TodayScreen: View {
         if let b = store.data.items.first(where: \.needsAttention) {
             band("\(b.name) parou de atualizar", "Entre no Meu Pluggy e autorize de novo", Tone.orange) { router.go(.bancos) }
         }
+        let bills = e.payNow
+        if !bills.isEmpty {
+            band(bills.count == 1 ? "1 conta pra pagar" : "\(bills.count) contas pra pagar", "\(BRL.rounded(bills.sum(\.amount))). Eu copio o Pix de cada uma", Tone.orange) { router.go(.pagar) }
+        }
         if n > 0 {
             band(n == 1 ? "1 coisa pra conferir" : "\(n) coisas pra conferir", "Os outros \(e.understood) lançamentos já entendi", Tone.orange) {
                 router.cover = .conferir
