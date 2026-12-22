@@ -43,6 +43,21 @@ final class ScreensTests: XCTestCase {
         }
     }
 
+    /// O modo das fotos não grava nada. Aqui o app grava e agenda avisos de verdade, e tem que abrir de novo.
+    func testGravaEAbreDeNovo() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-dia", "2026-12-21"]
+        app.launch()
+        let demo = app.buttons["Ver com dados de exemplo"]
+        if demo.waitForExistence(timeout: 10) { demo.tap() }
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(app.state, .runningForeground)
+        app.terminate()
+        app.launch()
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testConferirTudo() {
         let app = launch(["-tela", "conferir"])
         let end = app.staticTexts["Tudo bate com o banco"]
