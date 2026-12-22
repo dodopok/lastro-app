@@ -71,7 +71,8 @@ enum Notifier {
                      "Foram \(BRL.rounded(l.spent)) de \(BRL.rounded(l.reference)). Dá pra compensar em outra categoria até \(e.next.start.long).")
             }
         }
-        if told != before { UserDefaults.standard.set(told.filter { $0.hasPrefix(e.current.key) }, forKey: "avisados") }
+        // O UserDefaults só aceita lista. Um Set aqui derruba o app.
+        if told != before { UserDefaults.standard.set(Array(told.filter { $0.hasPrefix(e.current.key) }), forKey: "avisados") }
     }
 
     private static func next(hour: Int) -> Date {

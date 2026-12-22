@@ -221,7 +221,7 @@ final class AppStore {
         Keychain.delete()
         hasKeys = false
         syncError = nil
-        for k in ["exemplo", "limites-avisados"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["exemplo", "avisados"] { UserDefaults.standard.removeObject(forKey: k) }
         isDemo = false
         change(undo: false) { $0 = AppData() }
     }
