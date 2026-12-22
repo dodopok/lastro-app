@@ -7,6 +7,7 @@ enum AppTab: Hashable { case hoje, extrato, contas, mes }
 enum Route: Hashable {
     case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web
     case cartao(String)
+    case divida(String)
 }
 
 enum Cover: String, Identifiable {
@@ -18,6 +19,10 @@ enum Sheet: Identifiable, Hashable {
     case lancamento(String)
     case conta(String?)
     case entrada(String?)
+    /// Entrada nova já preenchida.
+    case novaEntrada(Income)
+    case compra(billId: String, itemId: String?)
+    case colarCompras(String)
     case cartao(String?)
     case parceiro
     case dinheiro
@@ -117,6 +122,9 @@ struct Host: ViewModifier {
                 case .lancamento(let id): TransactionSheet(id: id)
                 case .conta(let id): BillSheet(id: id)
                 case .entrada(let id): IncomeSheet(id: id)
+                case .novaEntrada(let i): IncomeSheet(draft: i)
+                case .compra(let bill, let item): ItemSheet(billId: bill, itemId: item)
+                case .colarCompras(let id): PasteItemsSheet(billId: id)
                 case .cartao(let id): CardSheet(id: id)
                 case .parceiro: PartnerSheet()
                 case .dinheiro: CashSheet()

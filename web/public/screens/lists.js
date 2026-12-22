@@ -1,6 +1,6 @@
 // Extrato e Contas.
-import { addDays, brl, brl0, counts, full, isFlexible, isOut, key, long, sum, CATEGORIES } from "../kit.js";
-import { S, catName, change, incomeOf, openSheet, partnerName, swap } from "../state.js";
+import { addDays, brl, brl0, counts, full, isFlexible, isOut, itemNumber, key, long, sum, CATEGORIES } from "../kit.js";
+import { S, catName, change, openSheet, partnerName, swap } from "../state.js";
 import { AddRow, Block, Chips, Icon, Lines, Segments, Tile, TxRow, html, useState } from "../ui.js";
 
 const FIXED = ["casa", "familia", "dividas", "parcelas", "igreja", "saude", "fatura"];
@@ -32,10 +32,15 @@ export function Statement({ filter = "tudo", month }) {
 
 // MARK: Contas
 
+const itemsNote = (b, c) => {
+  const list = b.items.filter((x) => itemNumber(x, c.key));
+  return list.length === 1 ? list[0].title : `${list.length} compras neste mês`;
+};
+
 function BillRow({ b, c, isNext }) {
   const e = S.engine, s = e.state(b, c), open = s.kind === "open", locked = s.kind === "paid" && !!s.day, last = open && !b.note ? e.lastPaid(b) : null;
   const sub = s.kind === "skipped" ? "Pulada neste mês" : s.kind === "paid" ? s.day ? `Paga em ${long(s.day)}` : "Você marcou como paga"
-    : b.note ?? (last ? `Em ${last.cycle.name}: ${brl(last.amount)}` : "Ainda não apareceu no banco");
+    : b.items?.length ? itemsNote(b, c) : b.note ?? (last ? `Em ${last.cycle.name}: ${brl(last.amount)}` : "Ainda não apareceu no banco");
   const toggle = () => change(open ? `${b.name}: paga` : `${b.name} voltou pra lista`, (d) => {
     const { marks } = d.bills.find((x) => x.id === b.id);
     if (open) marks[c.key] = "paid"; else delete marks[c.key];
@@ -50,7 +55,7 @@ function BillRow({ b, c, isNext }) {
 const payWith = (name) => (name.startsWith("Salário") ? `Pagar com o s${name.slice(1)}` : `Pagar com ${name}`);
 
 export function Bills() {
-  const e = S.engine, [pick, setPick] = useState(null), isNext = pick ?? !e.open(e.current).length, c = isNext ? e.next : e.current, { bills, incomes } = S.data;
+  const e = S.engine, [pick, setPick] = useState(null), isNext = pick ?? !e.open(e.current).length, c = isNext ? e.next : e.current, { incomes } = S.data, bills = e.bills(c);
   const open = isNext ? bills.filter((b) => b.marks[c.key] !== "skipped") : e.open(c), done = isNext ? [] : bills.filter((b) => e.state(b, c).kind !== "open");
   const group = (i, list) => {
     if (!list.length) return null;
@@ -65,7 +70,7 @@ export function Bills() {
       <p class="t2" style=${{ marginTop: "10px" }}>${open.length ? `${open.length === 1 ? "1 conta" : `${open.length} contas`}, ${brl0(sum(open, (b) => e.billAmount(b, c)))}` : bills.length ? `Tudo pago em ${c.name}` : "Nenhuma conta ainda"}</p>
       <p class="soft" style=${{ margin: "4px 0 16px" }}>${isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois."}</p>
       <div class="narrow"><${Segments} options=${[e.current.title, e.next.title]} selected=${isNext ? 1 : 0} onPick=${(i) => setPick(i === 1)} /></div></header>
-    <div class="grid">${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => b.incomeId === i.id)))}${group(null, open.filter((b) => !incomeOf(b.incomeId)))}
+    <div class="grid">${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => e.payer(b, c)?.id === i.id)))}${group(null, open.filter((b) => !e.payer(b, c)))}
     ${done.length > 0 && html`<${Block} title="Já resolvidas">${done.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${c} />`)}<//>`}</div>
     <${Block} top="16"><${AddRow} title="Outra conta" onClick=${() => openSheet("conta")} /><//></div>`;
 }

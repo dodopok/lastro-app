@@ -149,7 +149,7 @@ struct ReviewScreen: View {
         answered += 1
         let keep = remember && Ask.canRemember(t)
         store.change(o.toast) {
-            $0.answer(t.id, category: o.category, billId: o.billId, label: o.label, remember: keep)
+            $0.answer(t.id, category: o.category, billId: o.billId, label: o.label, incomeId: o.incomeId, change: o.change, remember: keep)
         }
     }
 }
@@ -165,6 +165,8 @@ struct Ask {
         var category: Cat?
         var billId: String?
         var label: PixLabel?
+        var incomeId: String?
+        var change: AppData.IncomeChange?
     }
 
     var title: String
@@ -174,7 +176,7 @@ struct Ask {
     var categories = false
     var canRemember = true
 
-    static func canRemember(_ t: Tx) -> Bool { if case .split = t.question { false } else { true } }
+    static func canRemember(_ t: Tx) -> Bool { switch t.question { case .split, .incomeChange: false; default: true } }
 
     @MainActor
     static func make(_ t: Tx, _ store: AppStore) -> Ask {
@@ -187,6 +189,13 @@ struct Ask {
                 Option(title: "Sim, é \(name)", detail: "Marca a conta como paga", primary: true, toast: "\(name): pago", billId: id),
                 Option(title: "Não, é outra coisa", detail: "Fica em \((b?.category ?? .compras).name), separado da conta", toast: "Ficou separado", category: b?.category ?? .compras),
             ])
+        case .incomeChange(let id):
+            let i = store.income(id), name = i?.name ?? "essa entrada", usual = i?.amount(at: store.engine.next.key) ?? .zero
+            return Ask(title: "\(name) mudou de valor?", detail: "O combinado é \(BRL.format(usual)) e caíram \(BRL.format(v)).", shown: v, options: [
+                Option(title: "Sim, agora é esse valor", detail: "Vale deste mês em diante", primary: true, toast: "\(name): \(BRL.format(v))", incomeId: id, change: .always),
+                Option(title: "Só desta vez", detail: "No mês que vem volta ao combinado", toast: "\(name): diferente só neste mês", incomeId: id, change: .once),
+                Option(title: "É outro dinheiro", detail: "Soma na renda, separado do salário", toast: "Entrou como renda", category: .renda),
+            ], canRemember: false)
         case .partnerPix:
             return partner(t, store)
         case .split(let n):

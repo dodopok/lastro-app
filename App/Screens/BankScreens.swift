@@ -203,7 +203,7 @@ struct BanksScreen: View {
             if store.hasKeys {
                 Block(top: 20) {
                     ForEach(d.items) { i in
-                        if let x = i.consentExpiresAt {
+                        if let x = i.consentExpiresAt, Day(date: x).year < 2100 {
                             Text("\(i.name): autorização até \(Day(date: x).long) de \(String(Day(date: x).year))").font(.body(14)).foregroundStyle(Tone.muted)
                         }
                     }

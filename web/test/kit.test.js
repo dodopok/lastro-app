@@ -29,6 +29,16 @@ export function snapshot(d, today) {
     const p = e.canBuy(v, n);
     add(`compra ${v}x${n}`, `${p.verdict} ${p.installment} ${p.months.map((m) => m.with)}`);
   }
+  for (const b of d.bills.filter((x) => x.items?.length)) {
+    const t = e.tab(b);
+    add(`parcelas ${b.id}`, `${t.left} ${t.end ?? "-"} ${t.from} ${t.total} ${t.difference} ${t.items.map((x) => x.done)} ${t.months.map((m) => m.amount)}`);
+  }
+  for (const o of [0, 1, 2, 3]) {
+    const c = e.cycle(o);
+    add(`paga com ${c.key}`, e.bills(c).map((b) => `${b.id}:${e.payer(b, c)?.id ?? "-"}`));
+  }
+  add("sem dono", e.unclaimed.map((u) => `${u.pattern} ${u.list.length} ${u.total}`));
+  add("mudou", d.incomes.map((i) => e.drift(i) ?? 0));
   for (const a of e.advice) add("conselho", `${a.title} | ${a.body} | ${a.impact}`);
   add("perguntas", `${e.questions.length} ${e.understood}`);
   return out;

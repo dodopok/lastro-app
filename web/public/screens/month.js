@@ -1,5 +1,5 @@
 // Mês e Preparar.
-import { FLEXIBLE, CATEGORIES, brl, brl0, emptyPlan, long, round, sum } from "../kit.js";
+import { FLEXIBLE, CATEGORIES, brl, brl0, emptyPlan, isActive, keyName, long, round, sum } from "../kit.js";
 import { S, allowance, anchor, change, go, limit, openSheet, partnerName, setLimits, suggested, swap } from "../state.js";
 import { AddRow, Block, CategoryRow, Chip, Facts, Hero, Icon, Lines, NavRow, Pair, Rolling, Segments, StepperRow, Switch, Tip, html, useEffect, useRef, useState } from "../ui.js";
 
@@ -18,7 +18,7 @@ export function Month({ month }) {
       <${Block} title="Mais do mês">
         <${NavRow} icon="renda" title="Entradas" sub=${`${brl0(e.income(e.next))} em ${e.next.name}`} onClick=${() => go("entradas")} />
         ${S.data.partner && html`<${NavRow} icon="parceiro" title=${partnerName()} sub="Mesada, faturas e Pix" onClick=${() => go("parceiro")} />`}
-        <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${`${brl0(sum(S.data.bills.filter((b) => b.category === "dividas"), (b) => b.amount))} de dívidas por mês`} onClick=${() => go("cartoes")} />
+        <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${`${brl0(sum(S.data.bills.filter((b) => b.category === "dividas"), (b) => e.billAmount(b, e.next)))} de dívidas em ${e.next.name}`} onClick=${() => go("cartoes")} />
       <//></div></div>`;
 }
 
@@ -57,7 +57,7 @@ function Future({ c }) {
 
 export function BillList({ cycle }) {
   const e = S.engine;
-  return html`${S.data.bills.map((b) => {
+  return html`${e.bills(cycle).map((b) => {
     const last = b.note ? null : e.lastPaid(b);
     return html`<button class="row" key=${b.id} onClick=${() => openSheet("conta", b.id)}><${Lines} title=${b.name} sub=${b.note ?? (last ? `Em ${last.cycle.name}: ${brl(last.amount)}` : "Ainda não apareceu no banco")} />
       <span class="amount">${brl(e.billAmount(b, cycle))}</span></button>`;
@@ -66,10 +66,17 @@ export function BillList({ cycle }) {
 
 export function IncomeList({ cycle }) {
   const e = S.engine, { incomes } = S.data;
+  const when = (i) => {
+    if (!i.enabled) return i.note ?? "Não conta no plano";
+    if (!isActive(i, cycle.key)) return i.until < cycle.key ? `Contou até ${keyName(i.until)}` : `Começa em ${keyName(i.from)}`;
+    if (!i.variable) return `Cai em ${long(e.payday(i, cycle))}${i.until ? `, até ${keyName(i.until)}` : ""}`;
+    const last = S.data.transactions.find((t) => t.incomeId === i.id && !t.ignored);
+    return last ? `Conta quando cair. Último: ${brl0(last.amount)} em ${long(last.day)}` : "Conta quando cair";
+  };
   return html`${incomes.filter((i) => i.extras[cycle.key]?.amount > 0).map((i) => html`<${Tip} key=${`x${i.id}`}><p><b>${i.name}</b> vem com <b>${brl(i.extras[cycle.key].amount)}</b> a mais desta vez: ${i.extras[cycle.key].reason}. ${e.cycle(2).title} volta ao normal, então guarde esse extra.</p><//>`)}
-    ${incomes.map((i) => html`<div key=${i.id} class="hoverable" style=${{ display: "flex", alignItems: "center", gap: "12px", borderTop: "1px solid var(--line)" }}>
-      <button class="row" style=${{ border: 0, flex: 1, minWidth: 0 }} onClick=${() => openSheet("entrada", i.id)}><${Lines} title=${i.name} sub=${i.enabled ? `Cai em ${long(e.payday(i, cycle))}` : i.note ?? "Não conta no plano"} />
-        <span class=${`amount${i.enabled ? "" : " off"}`}>${brl(e.incomeAmount(i, cycle))}</span></button>
+    ${incomes.filter((i) => !i.until || i.until >= e.current.key).map((i) => html`<div key=${i.id} class="hoverable" style=${{ display: "flex", alignItems: "center", gap: "12px", borderTop: "1px solid var(--line)" }}>
+      <button class="row" style=${{ border: 0, flex: 1, minWidth: 0 }} onClick=${() => openSheet("entrada", i.id)}><${Lines} title=${i.name} sub=${when(i)} />
+        <span class=${`amount${i.enabled ? "" : " off"}`}>${!isActive(i, cycle.key) ? i.until < cycle.key ? "saiu" : "depois" : i.variable && !e.incomeAmount(i, cycle) ? "varia" : brl(e.incomeAmount(i, cycle))}</span></button>
       <${Switch} on=${i.enabled} label=${`Contar ${i.name}`} onChange=${(on) => change(null, (d) => { d.incomes.find((x) => x.id === i.id).enabled = on; })} /></div>`)}
     <${AddRow} title="Outra entrada" onClick=${() => openSheet("entrada")} />`;
 }

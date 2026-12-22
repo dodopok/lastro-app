@@ -93,6 +93,8 @@ public enum PixLabel: Hashable, Codable, Sendable {
 /// A pergunta que o app faz quando não tem certeza.
 public enum Question: Hashable, Codable, Sendable {
     case bill(billId: String)
+    /// Quem paga o salário mandou outro valor.
+    case incomeChange(incomeId: String)
     case partnerPix
     case incoming
     case split(count: Int)
@@ -188,6 +190,19 @@ public enum PayRule: Hashable, Codable, Sendable {
     }
 }
 
+/// Contas com a chave de um mês, "2027-01".
+public enum MonthKey {
+    public static func index(_ k: String) -> Int {
+        let p = k.split(separator: "-").compactMap { Int($0) }
+        return p.count == 2 ? p[0] * 12 + p[1] - 1 : 0
+    }
+
+    public static func make(_ index: Int) -> String { "\(index / 12)-\(Day.pad(index % 12 + 1))" }
+    public static func shift(_ k: String, _ n: Int) -> String { make(index(k) + n) }
+    public static func name(_ k: String) -> String { Day.months[index(k) % 12] }
+    public static func year(_ k: String) -> Int { index(k) / 12 }
+}
+
 public struct Income: Identifiable, Hashable, Codable, Sendable {
     public var id: String
     public var name: String
@@ -201,6 +216,25 @@ public struct Income: Identifiable, Hashable, Codable, Sendable {
     /// Valor extra só num mês, pela chave do mês (ex.: 13º).
     public var extras: [String: Extra]
     public var note: String?
+    /// Valor novo a partir de um mês, pela chave do mês (ex.: aumento).
+    public var changes: [String: Money]?
+    /// Primeiro e último mês em que conta. Vazio é sempre.
+    public var from: String?
+    public var until: String?
+    /// A entrada que esta substituiu (ex.: o emprego anterior).
+    public var replaces: String?
+    /// Não tem valor certo, então só conta depois que cai.
+    public var variable: Bool?
+
+    public var varies: Bool { variable == true }
+
+    /// O valor num mês, contando os aumentos até lá.
+    public func amount(at month: String) -> Money {
+        changes?.filter { $0.key <= month }.max { $0.key < $1.key }?.value ?? amount
+    }
+
+    /// Emprego que ainda não começou ou já acabou não conta.
+    public func isActive(_ month: String) -> Bool { (from ?? month) <= month && month <= (until ?? month) }
 
     public struct Extra: Hashable, Codable, Sendable {
         public var amount: Money
@@ -239,6 +273,40 @@ public struct Bill: Identifiable, Hashable, Codable, Sendable {
     public var pix: String?
     /// Meses (chave) em que foi marcada como paga ou pulada à mão.
     public var marks: [String: Mark]
+    /// As compras que esta conta paga em parcelas. Com elas, o valor do mês é a soma do que vence.
+    public var items: [Item]?
+    /// Primeiro mês em que as compras estavam anotadas.
+    public var itemsFrom: String?
+
+    public struct Item: Identifiable, Hashable, Codable, Sendable {
+        public var id: String
+        public var title: String
+        /// O valor de cada parcela.
+        public var amount: Money
+        /// Em quantas vezes. Vazio é todo mês.
+        public var count: Int?
+        /// O mês da primeira parcela.
+        public var first: String
+        public var note: String?
+
+        public init(id: String = UUID().uuidString, title: String, amount: Money, count: Int? = 1, first: String, note: String? = nil) {
+            self.id = id
+            self.title = title
+            self.amount = amount
+            self.count = count
+            self.first = first
+            self.note = note
+        }
+
+        /// Qual parcela cai no mês, ou nil se nenhuma cai.
+        public func number(in month: String) -> Int? {
+            let n = MonthKey.index(month) - MonthKey.index(first) + 1
+            return n >= 1 && n <= (count ?? n) ? n : nil
+        }
+    }
+
+    public var hasItems: Bool { items?.isEmpty == false }
+    public func itemsDue(in month: String) -> Money { (items ?? []).filter { $0.number(in: month) != nil }.sum(\.amount) }
 
     public enum Mark: String, Codable, Sendable { case paid, skipped }
 
@@ -500,6 +568,17 @@ public struct AppData: Hashable, Codable, Sendable {
         items = try c.decodeIfPresent([BankItem].self, forKey: .items) ?? []
         notices = try c.decodeIfPresent([NoticeLog].self, forKey: .notices) ?? []
         forecasts = try c.decodeIfPresent([String: Money].self, forKey: .forecasts) ?? [:]
+    }
+
+    /// A entrada que vale naquele mês no lugar desta: quem saiu dá lugar a quem entrou.
+    public func standIn(for id: String, in month: String) -> Income? {
+        var i = incomes.first { $0.id == id }
+        for _ in 0..<20 {
+            guard let at = i, !at.isActive(month) else { return i }
+            let before = at.from.map { month < $0 } ?? false
+            i = before ? incomes.first { $0.id == at.replaces } : incomes.first { $0.replaces == at.id }
+        }
+        return nil
     }
 
     public func limit(_ c: Category) -> Money { limits[c.rawValue] ?? .zero }

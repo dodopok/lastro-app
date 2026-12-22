@@ -83,6 +83,7 @@ extension View {
             case .parceiro: PartnerScreen()
             case .cartoes: CardsScreen()
             case .cartao(let id): CardScreen(id: id)
+            case .divida(let id): DebtScreen(id: id)
             case .limites: LimitsScreen()
             case .ajustes: SettingsScreen()
             case .avisos: NoticesScreen()

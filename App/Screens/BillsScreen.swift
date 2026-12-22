@@ -13,8 +13,8 @@ struct BillsScreen: View {
 
     var body: some View {
         let c = cycle
-        let open = isNext ? store.data.bills.filter { $0.marks[c.key] != .skipped } : e.open(in: c)
-        let done = isNext ? [] : store.data.bills.filter { e.state(of: $0, in: c) != .open }
+        let open = isNext ? e.bills(in: c).filter { $0.marks[c.key] != .skipped } : e.open(in: c)
+        let done = isNext ? [] : e.bills(in: c).filter { e.state(of: $0, in: c) != .open }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -35,8 +35,8 @@ struct BillsScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(alignment: .bottom) { Tone.petrol.frame(height: 1400) }
 
-                ForEach(store.data.incomes.sorted { e.payday(of: $0, in: c) < e.payday(of: $1, in: c) }) { i in group(i, open.filter { $0.incomeId == i.id }, c) }
-                group(nil, open.filter { b in !store.data.incomes.contains { $0.id == b.incomeId } }, c)
+                ForEach(store.data.incomes.sorted { e.payday(of: $0, in: c) < e.payday(of: $1, in: c) }) { i in group(i, open.filter { e.payer(of: $0, in: c)?.id == i.id }, c) }
+                group(nil, open.filter { e.payer(of: $0, in: c) == nil }, c)
 
                 if !done.isEmpty {
                     Block("Já resolvidas") { ForEach(done) { row($0, c) } }
@@ -91,7 +91,7 @@ struct BillsScreen: View {
             Button { openSheet(.conta(b.id)) } label: {
                 Row {
                     IconTile(symbol: b.cardId == nil ? b.category.symbol : "creditcard")
-                    TwoLines(title: b.name, sub: sub(b, state))
+                    TwoLines(title: b.name, sub: sub(b, state, c))
                     Amount(amount(b, state, c), color: state == .open ? Tone.ink : Tone.muted)
                 }
             }
@@ -111,12 +111,16 @@ struct BillsScreen: View {
         return BRL.format(e.amount(of: b, in: c))
     }
 
-    private func sub(_ b: Bill, _ s: Engine.BillState) -> String {
+    private func sub(_ b: Bill, _ s: Engine.BillState, _ c: Cycle) -> String {
         switch s {
         case .paid(_, let day?): return "Paga em \(day.long)"
         case .paid(_, nil): return "Você marcou como paga"
         case .skipped: return "Pulada neste mês"
         case .open:
+            if b.hasItems {
+                let due = (b.items ?? []).filter { $0.number(in: c.key) != nil }
+                return due.count == 1 ? due[0].title : "\(due.count) compras neste mês"
+            }
             if let n = b.note { return n }
             guard let (m, when) = e.lastPaid(b) else { return "Ainda não apareceu no banco" }
             return "Em \(when.name): \(BRL.format(m))"

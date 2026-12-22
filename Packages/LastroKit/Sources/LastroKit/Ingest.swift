@@ -15,6 +15,7 @@ extension AppData {
 
     @discardableResult
     public mutating func ingest(_ entries: [BankEntry]) -> IngestResult {
+        repair()
         var result = IngestResult()
         var known = Set(transactions.compactMap(\.providerId))
         // Cada lançamento antigo só pode confirmar um novo.
@@ -100,7 +101,15 @@ extension AppData {
             if !out, Norm.matches(e.raw, ["PAGAMENTO", "PAGTO", "PGTO"]) { t.category = .fatura }
         }
 
-        // 1. O que a pessoa já ensinou.
+        // 1. Salários e outras entradas esperadas. Vêm antes do que foi ensinado: uma regra pelo nome não pode esconder o salário.
+        if !out, let i = expectedIncome(in: incomes, raw: e.raw, day: e.day, value: value) {
+            t.title = i.name
+            t.category = .renda
+            t.incomeId = i.id
+            return t
+        }
+
+        // 2. O que a pessoa já ensinou.
         if let r = rules.first(where: { r in
             r.incoming == !out && Norm.matches(e.raw, [r.pattern]) && (r.near.map { near(value, $0, 15) } ?? true)
         }) {
@@ -111,13 +120,11 @@ extension AppData {
             return t
         }
 
-        // 2. Salários e outras entradas esperadas.
-        if !out, let i = incomes.first(where: { inc in
-            Norm.matches(e.raw, inc.matchers) && (inc.tolerance == 0 || near(value, inc.amount, inc.tolerance) || isWithExtra(value, inc))
-        }) {
+        if !out, let i = changedIncome(raw: e.raw, day: e.day, value: value) {
             t.title = i.name
             t.category = .renda
             t.incomeId = i.id
+            t.question = .incomeChange(incomeId: i.id)
             return t
         }
 
@@ -125,7 +132,8 @@ extension AppData {
         if out, e.cardId == nil {
             let candidates = bills.filter { Norm.matches(e.raw, $0.matchers) }
             if let b = candidates.min(by: { distance(value, $0.amount) < distance(value, $1.amount) }) {
-                if near(value, b.amount, 35) {
+                // O que se paga em parcelas a uma pessoa muda de mês para mês.
+                if near(value, b.amount, 35) || (b.hasItems && value.cents * 5 >= b.amount.cents) {
                     t.title = b.name
                     t.category = b.cardId == nil ? b.category : .fatura
                     t.billId = b.id
@@ -199,8 +207,102 @@ extension AppData {
 
     private func distance(_ a: Money, _ b: Money) -> Int { abs(a.cents - b.cents) }
 
-    private func isWithExtra(_ value: Money, _ i: Income) -> Bool {
-        i.extras.values.contains { near(value, i.amount + $0.amount, 15) }
+    /// Entre as entradas com esse nome, a que costuma cair mais perto deste dia. Quem paga pode ser o mesmo em duas delas.
+    private func expectedIncome(in list: [Income], raw: String, day: Day, value: Money) -> Income? {
+        list.filter { i in
+            guard Norm.matches(raw, i.matchers) else { return false }
+            return i.tolerance == 0 || i.varies || ([i.amount] + (i.changes ?? [:]).values).contains { a in
+                near(value, a, i.tolerance) || i.extras.values.contains { near(value, a + $0.amount, 15) }
+            }
+        }.reduce(nil) { best, i in best.map { payGap(i, day) < payGap($0, day) ? i : $0 } ?? i }
+    }
+
+    /// Caiu no dia do salário, de quem paga o salário, mas com outro valor.
+    private func changedIncome(raw: String, day: Day, value: Money) -> Income? {
+        guard value >= Self.askAbove else { return nil }
+        let month = "\(day.year)-\(Day.pad(day.month))"
+        return incomes.first { i in
+            let usual = i.amount(at: month).cents
+            return i.enabled && !i.varies && i.isActive(month) && Norm.matches(raw, i.matchers) && payGap(i, day) <= 3
+                && value.cents * 100 >= usual * 40 && value.cents * 100 <= usual * 160
+                && !transactions.contains { $0.incomeId == i.id && abs($0.day.days(until: day)) <= 12 }
+        }
+    }
+
+    private func payGap(_ i: Income, _ day: Day) -> Int {
+        (-1...1).map { k in
+            let m = Day(day.year, day.month, 1).adding(months: k)
+            return abs(i.rule.date(year: m.year, month: m.month).days(until: day))
+        }.min() ?? 0
+    }
+
+    // MARK: Limpeza
+
+    /// Uma regra com o nome da própria pessoa pegaria todo Pix entre as contas dela como se fosse renda.
+    private func tooBroad(_ pattern: String, incoming: Bool) -> Bool {
+        incoming && (settings.ownMatchers + incomes.flatMap(\.matchers)).contains { Norm.key($0).contains(pattern) }
+    }
+
+    /// Só letras e números, para comparar "-IFD E" com "Ifd*e".
+    private func letters(_ s: String) -> String { Norm.key(s).filter { $0.isASCII && ($0.isLetter || $0.isNumber) } }
+
+    /// Tira o que atrapalha as contas: regra larga demais e o que veio do arquivo e o banco repetiu com outra data.
+    public mutating func repair() {
+        rules = rules.filter { !tooBroad($0.pattern, incoming: $0.incoming) }
+        var taken = Set<Int>(), gone: [String: String] = [:]
+        for t in transactions where t.source == .arquivo && t.cardId == nil && t.amount.magnitude.cents >= 100 {
+            let same = transactions.indices.filter { j in
+                let x = transactions[j]
+                return x.source == .banco && x.cardId == nil && x.amount == t.amount && !taken.contains(j)
+                    && abs(x.day.days(until: t.day)) <= 4 && letters(x.raw) == letters(t.raw)
+            }.min { abs(transactions[$0].day.days(until: t.day)) < abs(transactions[$1].day.days(until: t.day)) }
+            guard let j = same else { continue }
+            taken.insert(j)
+            gone[t.id] = transactions[j].id
+            transactions[j].billId = transactions[j].billId ?? t.billId
+            transactions[j].incomeId = transactions[j].incomeId ?? t.incomeId
+            transactions[j].label = transactions[j].label ?? t.label
+            transactions[j].refundPairId = transactions[j].refundPairId ?? t.refundPairId
+            if t.edited, !transactions[j].edited {
+                transactions[j].category = t.category
+                transactions[j].title = t.title
+                transactions[j].ignored = t.ignored
+                transactions[j].edited = true
+            }
+        }
+        guard !gone.isEmpty else { return }
+        transactions.removeAll { gone[$0.id] != nil }
+        for j in transactions.indices {
+            if let id = transactions[j].refundPairId.flatMap({ gone[$0] }) { transactions[j].refundPairId = id }
+        }
+    }
+
+    /// Liga a uma entrada o que já tinha chegado dela.
+    public mutating func claim(_ i: Income) {
+        for j in transactions.indices {
+            let t = transactions[j]
+            guard !t.isOut, t.incomeId == nil, t.refundPairId == nil, t.cardId == nil,
+                  expectedIncome(in: [i], raw: t.raw, day: t.day, value: t.amount) != nil else { continue }
+            transactions[j].incomeId = i.id
+            transactions[j].title = i.name
+            transactions[j].category = .renda
+            transactions[j].question = nil
+        }
+    }
+
+    /// Troca as compras de uma dívida e guarda na conta o valor do próximo mês a pagar.
+    public mutating func setItems(_ items: [Bill.Item], of billId: String, from month: String) {
+        guard let i = bills.firstIndex(where: { $0.id == billId }) else { return }
+        guard !items.isEmpty else {
+            bills[i].items = nil
+            bills[i].itemsFrom = nil
+            return
+        }
+        bills[i].items = items
+        bills[i].itemsFrom = bills[i].itemsFrom ?? month
+        bills[i].debtLeft = nil
+        let due = bills[i].itemsDue(in: month)
+        if due.cents > 0 { bills[i].amount = due }
     }
 
     /// Junta cada estorno com a compra dele. As duas somem das contas.
@@ -299,7 +401,7 @@ extension AppData {
 
     /// Responde uma pergunta. Com `remember`, a próxima parecida já vem resolvida.
     public mutating func answer(_ id: String, category: Category? = nil, billId: String? = nil, label: PixLabel? = nil,
-                                remember: Bool = false) {
+                                incomeId: String? = nil, change: IncomeChange? = nil, remember: Bool = false) {
         guard let i = transactions.firstIndex(where: { $0.id == id }) else { return }
         let question = transactions[i].question
         var targets = [i]
@@ -309,8 +411,17 @@ extension AppData {
                 transactions[$0].day == t.day && transactions[$0].amount == t.amount && transactions[$0].category == t.category
             }
         }
+        let income = incomes.firstIndex { $0.id == incomeId }
+        if let income, let change { apply(change, of: transactions[i], to: income) }
         for j in targets {
             if let category { transactions[j].category = category }
+            if let income {
+                transactions[j].incomeId = incomes[income].id
+                transactions[j].title = incomes[income].name
+                transactions[j].category = .renda
+            } else if case .incomeChange = transactions[j].question {
+                transactions[j].incomeId = nil
+            }
             if let billId, let b = bills.first(where: { $0.id == billId }) {
                 transactions[j].billId = billId
                 transactions[j].title = b.name
@@ -330,14 +441,30 @@ extension AppData {
             transactions[j].question = nil
             transactions[j].edited = true
         }
-        if remember { learn(from: transactions[i]) }
+        if let income {
+            let raw = transactions[i].raw, pattern = Norm.key(Merchants.clean(raw))
+            if remember, pattern.count >= 3, !Norm.matches(raw, incomes[income].matchers) { incomes[income].matchers.append(pattern) }
+        } else if remember {
+            learn(from: transactions[i])
+        }
+    }
+
+    public enum IncomeChange: Sendable { case always, once }
+
+    /// O valor que caiu vira o novo normal, ou fica só neste mês.
+    private mutating func apply(_ how: IncomeChange, of t: Transaction, to i: Int) {
+        let month = Engine(self, today: t.day).current.key, usual = incomes[i].amount(at: month)
+        switch how {
+        case .always: incomes[i].changes = (incomes[i].changes ?? [:]).merging([month: t.amount - (incomes[i].extras[month]?.amount ?? .zero)]) { $1 }
+        case .once: incomes[i].extras[month] = .init(amount: t.amount - usual, reason: "valor diferente")
+        }
     }
 
     /// Guarda a escolha como regra. Uma regra nova sobre o mesmo nome troca a antiga.
     public mutating func learn(from t: Transaction) {
         let isPartner = partner.map { Norm.matches(t.raw, $0.matchers) } ?? false
         let pattern = Norm.key(Merchants.clean(t.raw))
-        guard pattern.count >= 3 else { return }
+        guard pattern.count >= 3, !tooBroad(pattern, incoming: !t.isOut) else { return }
         // Com a mesma pessoa, o valor é o que separa um motivo do outro.
         let near = isPartner || t.billId != nil ? t.amount.magnitude : nil
         let who = Norm.title(Merchants.clean(t.raw))

@@ -215,7 +215,7 @@ struct BillList: View {
     var cycle: Cycle
 
     var body: some View {
-        ForEach(store.data.bills) { b in
+        ForEach(store.engine.bills(in: cycle)) { b in
             Button { openSheet(.conta(b.id)) } label: {
                 Row {
                     TwoLines(title: b.name, sub: sub(b))
@@ -247,12 +247,12 @@ struct IncomeList: View {
                 Tip("**\(i.name)** vem com **\(BRL.format(x.amount))** a mais desta vez: \(x.reason). \(e.cycle(2).title) volta ao normal, então guarde esse extra.")
             }
         }
-        ForEach(store.data.incomes) { i in
+        ForEach(store.data.incomes.filter { ($0.until ?? e.current.key) >= e.current.key }) { i in
             HStack(spacing: 12) {
                 Button { openSheet(.entrada(i.id)) } label: {
                     HStack {
-                        TwoLines(title: i.name, sub: i.enabled ? "Cai em \(e.payday(of: i, in: cycle).long)" : (i.note ?? "Não conta no plano"))
-                        Amount(BRL.format(e.amount(of: i, in: cycle)), color: i.enabled ? Tone.ink : Tone.muted)
+                        TwoLines(title: i.name, sub: when(i))
+                        Amount(amount(i), color: i.enabled ? Tone.ink : Tone.muted)
                     }
                     .contentShape(Rectangle())
                 }
@@ -267,6 +267,21 @@ struct IncomeList: View {
             .overlay(alignment: .top) { Rectangle().fill(Tone.line).frame(height: 1) }
         }
         AddRow(title: "Outra entrada") { openSheet(.entrada(nil)) }
+    }
+
+    private func amount(_ i: Income) -> String {
+        guard i.isActive(cycle.key) else { return (i.until ?? cycle.key) < cycle.key ? "saiu" : "depois" }
+        let m = store.engine.amount(of: i, in: cycle)
+        return i.varies && m.cents == 0 ? "varia" : BRL.format(m)
+    }
+
+    private func when(_ i: Income) -> String {
+        guard i.enabled else { return i.note ?? "Não conta no plano" }
+        if let u = i.until, u < cycle.key { return "Contou até \(MonthKey.name(u))" }
+        if let f = i.from, f > cycle.key { return "Começa em \(MonthKey.name(f))" }
+        guard i.varies else { return "Cai em \(store.engine.payday(of: i, in: cycle).long)" + (i.until.map { ", até \(MonthKey.name($0))" } ?? "") }
+        guard let last = store.data.transactions.first(where: { $0.incomeId == i.id && !$0.ignored }) else { return "Conta quando cair" }
+        return "Conta quando cair. Último: \(BRL.rounded(last.amount)) em \(last.day.long)"
     }
 }
 
