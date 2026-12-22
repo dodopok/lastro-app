@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { Engine, dayOf, emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
 import { ACTIONS, Problem, QUESTIONS, applyPatch } from "./actions.js";
+import { accountKey, addInvoice, linkInvoice, readInvoice, useInvoice } from "./faturas.js";
 import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
 import { bundle, deliver, makeKeys, notesFor, readSubscription } from "./push.js";
 import { Store } from "./store.js";
@@ -102,7 +103,7 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
   async function tell(now = new Date()) {
     const list = devices(), { data } = store.latest();
     if (!list.length || !data?.settings.onboarded) return 0;
-    const told = store.get("told") ?? {}, day = dayOf(now), fresh = notesFor(new Engine(data, day), Number(HOUR.format(now))).filter((n) => !told[n.key]);
+    const told = store.get("told") ?? {}, day = dayOf(now), fresh = notesFor(new Engine(data, day), Number(HOUR.format(now)), invoices()).filter((n) => !told[n.key]);
     if (!fresh.length) return 0;
     const keys = pushKeys(), sent = await Promise.all(list.map((p) => deliver(p, bundle(fresh), { keys, site: p.site, fetcher })));
     const gone = new Set(list.filter((_, i) => sent[i] === "sumiu").map((p) => p.endpoint));
@@ -121,10 +122,12 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
   }, 300_000);
   timer.unref();
 
+  const invoices = () => (store.get("faturas") ?? []).filter((f) => !f.skip);
   const status = () => {
     const keys = store.get("pluggy"), last = store.get("sync");
     return { rev: store.rev, pluggy: keys ? { items: keys.items, clientId: keys.clientId, at: last?.at ?? null, error: last?.error ?? null } : null,
-      notices: store.sessions().some((s) => s.kind === "aviso") };
+      notices: store.sessions().some((s) => s.kind === "aviso"),
+      invoices: invoices(), mail: store.sessions().some((s) => s.kind === "fatura") ? store.get("faturas-script") ?? {} : null };
   };
 
   // MARK: App do iPhone
@@ -315,6 +318,48 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
         change((d) => { t = registerNotice(d, notice, at, id); });
       }
       return { anotado: !!t };
+    } },
+
+    // Um código só para o script do Gmail: serve para mandar fatura e para mais nada.
+    "POST /api/chave-faturas": { run() {
+      store.dropKind("fatura");
+      store.set("faturas-script", null);
+      return { token: store.addSession("fatura", "Gmail"), ...status() };
+    } },
+    "DELETE /api/chave-faturas": { run() {
+      store.dropKind("fatura");
+      return status();
+    } },
+
+    "POST /api/fatura": { kinds: ["fatura"], run({ body }) {
+      // O script avisa quando termina uma volta, até sem fatura nova. É assim que a tela sabe que ele continua ligado.
+      const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
+      if (body.fim === true) {
+        store.set("faturas-script", { at: new Date().toISOString(), read: count(body.lidos), failed: count(body.falhas) });
+        return { nova: false };
+      }
+      const f = readInvoice(body), list = store.get("faturas") ?? [];
+      if (!f) throw new Refusal(400, "Não entendi esta fatura.");
+      const added = addInvoice(list, store.get("faturas-contas") ?? {}, f);
+      if (!added) return { nova: false };
+      store.set("faturas", list);
+      if (added.billId) change((d) => { useInvoice(d, list, added.billId); });
+      return { nova: true };
+    } },
+
+    // Diz de que conta é a fatura, ou joga fora. As próximas do mesmo número já chegam ligadas.
+    "POST /api/fatura/ligar": { run({ body }) {
+      const list = store.get("faturas") ?? [], f = list.find((x) => x.id === body.id);
+      if (!f) throw new Refusal(404, "Não achei esta fatura.");
+      if (body.billId === null) f.skip = true;
+      else {
+        if (!store.latest().data?.bills.some((x) => x.id === body.billId)) throw new Refusal(409, "Essa conta ainda não foi gravada. Tente de novo.");
+        linkInvoice(list, f, body.billId);
+        if (f.number) store.set("faturas-contas", { ...store.get("faturas-contas"), [accountKey(f)]: body.billId });
+        change((d) => { useInvoice(d, list, body.billId); });
+      }
+      store.set("faturas", list);
+      return status();
     } },
 
     "GET /api/aparelhos": { run: ({ session }) => ({ list: store.sessions().map((s) => ({ id: s.hash.slice(0, 16), kind: s.kind, name: s.name, seen: s.seen, me: s.hash === session.hash })) }) },

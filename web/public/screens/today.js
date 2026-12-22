@@ -1,6 +1,6 @@
 // Hoje, Conselhos e Posso comprar?
-import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short, sum, toPay } from "../kit.js";
-import { S, billOf, change, go, incomeOf, limit, openSheet } from "../state.js";
+import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short, sum } from "../kit.js";
+import { S, billOf, change, go, incomeOf, limit, openSheet, payables } from "../state.js";
 import { BigMoney, Block, CategoryRow, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, Strip, html, useState } from "../ui.js";
 
 function explain(e) {
@@ -25,7 +25,7 @@ function Alert({ a }) {
 }
 
 export function Today() {
-  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), { now } = toPay(e), broken = S.data.items.find((i) => BROKEN.includes(i.status));
+  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), { now } = payables(), broken = S.data.items.find((i) => BROKEN.includes(i.status));
   return html`<div class="page">
     <header class="dark head">
       <div class="top" style=${{ padding: 0 }}><p class="strong">${cap(full(e.today))}</p><button class="round" aria-label="Ajustes" onClick=${() => go("ajustes")}><${Icon} name="ajustes" /></button></div>

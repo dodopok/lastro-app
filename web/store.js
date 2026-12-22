@@ -67,6 +67,9 @@ export class Store {
     this.set("pluggy", null);
     this.set("sync", null);
     this.set("told", null);
+    this.set("faturas", null);
+    this.set("faturas-contas", null);
+    this.set("faturas-script", null);
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
   }
 

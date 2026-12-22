@@ -1,4 +1,5 @@
 // O estado da página: os dados, as contas prontas e a conversa com o servidor.
+import { payList } from "./pagar.js";
 import { FLEXIBLE, CATEGORIES, Engine, dayOf, emptyData, mergeData, readData, round } from "./kit.js";
 
 export const S = {
@@ -86,6 +87,9 @@ export async function pull() {
   clean = S.data;
   redraw();
 }
+
+/** O que há para pagar, já com as faturas que chegaram por e-mail. */
+export const payables = () => payList(S.engine, { invoices: S.server?.invoices, mail: S.server?.mail });
 
 export async function refresh() {
   if (S.phase !== "dentro") return;

@@ -1,6 +1,6 @@
 // Os avisos que chegam no celular: escolhe o que vale avisar, cifra e entrega (Web Push, RFC 8291 e 8292). Sem dependências.
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
-import { CATEGORIES, FLEXIBLE, brl0, addDays, counts, long, sum, weekday } from "./public/kit.js";
+import { CATEGORIES, FLEXIBLE, brl, brl0, addDays, counts, long, sum, weekday } from "./public/kit.js";
 
 const b64 = (b) => Buffer.from(b).toString("base64url"), raw = (s) => Buffer.from(s, "base64url");
 /** Os serviços de aviso da Apple, do Google, da Mozilla e da Microsoft. O servidor não escreve para nenhum outro endereço. */
@@ -65,7 +65,7 @@ function week(e) {
 }
 
 /** Cada aviso tem uma chave, e a mesma chave só toca uma vez. */
-export function notesFor(e, hour) {
+export function notesFor(e, hour, invoices = []) {
   const s = e.data.settings, out = [], add = (key, title, body, to) => out.push({ key, title, body, to });
   if (hour < 8 || hour >= 22) return out;
   for (const i of e.data.incomes) {
@@ -73,6 +73,11 @@ export function notesFor(e, hour) {
     if (!got.length) continue;
     const mine = e.open(e.current).filter((b) => e.payer(b, e.current)?.id === i.id), owed = sum(mine, (b) => e.billAmount(b, e.current));
     add(`caiu-${i.id}-${e.today}`, `${i.name} caiu: ${brl0(sum(got, (t) => t.amount))}`, owed > 0 ? `Separe ${brl0(owed)} pras contas desta entrada antes de gastar. Toque pra pagar uma por uma.` : "Já entrou no plano do mês.", owed > 0 ? "pagar" : "hoje");
+  }
+  for (const f of invoices) {
+    const b = e.data.bills.find((x) => x.id === f.billId);
+    if (f.due < e.today || (b && e.state(b, e.pending(b)).kind !== "open")) continue;
+    add(`fatura-${f.id}`, `Chegou a fatura: ${b?.name ?? (f.payee || f.from)}`, `São ${brl(f.amount)}, com vencimento em ${long(f.due)}. ${b ? "O código já está pronto pra copiar." : "Diga de que conta ela é."}`, b ? "pagar" : "faturas");
   }
   for (const a of e.alerts) {
     if (a.kind === "late") add(`${a.id}-${Math.trunc(-a.days / 7)}`, a.title, a.body, "hoje");

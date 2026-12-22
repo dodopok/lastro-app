@@ -60,6 +60,11 @@ No dia do salário, `#/pagar` mostra as contas dele uma por uma. Com a chave Pix
 e cola já com o valor do mês, no formato do Banco Central. O Lastro não move dinheiro: você cola no banco, confere o nome e confirma.
 "Já paguei" desconta do saldo na hora, e o banco confirma depois sem repetir.
 
+Quando a fatura chega por e-mail, `#/faturas` monta um script do Google Apps Script para você colar na sua conta. Ele roda lá, de hora
+em hora, lê só os remetentes escolhidos e manda ao Lastro só o código, o valor, o vencimento, o remetente e o número da conta. O servidor
+nunca vê a senha nem os e-mails. A chave do script só serve para mandar fatura. Uma fatura só entra sozinha na conta se o Gmail
+confirmou o remetente e se quem recebe é o mesmo de antes; fora disso, a tela pergunta.
+
 ## Como os gastos entram
 
 - **Na hora:** uma automação do Atalhos (iOS 27, gatilho Notificação) manda o aviso do banco para a ação "Anotar aviso do banco".

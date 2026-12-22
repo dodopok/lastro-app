@@ -511,11 +511,15 @@ const tooBroad = (d, pattern, incoming) => incoming && [...d.settings.ownMatcher
 /** Só letras e números, para comparar "-IFD E" com "Ifd*e". */
 const letters = (s) => key(s).replace(/[^A-Z0-9]/g, "");
 
+/** Tira a conta marcada como paga que o banco já mostrou, até com outro valor. */
+const settle = (d) => {
+  d.transactions = d.transactions.filter((t) => !(isByHand(t) && isOut(t) && t.billId && d.transactions.some((x) => x.billId === t.billId && x.source === "banco" && !x.ignored && Math.abs(daysUntil(x.day, t.day)) <= 4)));
+};
+
 /** Tira o que atrapalha as contas: regra larga demais e o que veio do arquivo e o banco repetiu com outra data. */
 export function repair(d) {
   d.rules = d.rules.filter((r) => !tooBroad(d, r.pattern, r.incoming));
-  // A conta marcada como paga que o banco mostrou com outro valor, e a pessoa disse depois de que conta era.
-  d.transactions = d.transactions.filter((t) => !(isByHand(t) && isOut(t) && t.billId && d.transactions.some((x) => x.billId === t.billId && x.source === "banco" && !x.ignored && Math.abs(daysUntil(x.day, t.day)) <= 4)));
+  settle(d);
   const taken = new Set(), gone = new Map();
   for (const t of d.transactions) {
     if (t.source !== "arquivo" || t.cardId || Math.abs(t.amount) < 100) continue;
@@ -569,6 +573,7 @@ export function ingest(d, entries) {
     pairRefunds(d);
     groupSplits(d, fresh);
   }
+  settle(d);
   d.transactions.sort(newestFirst);
   result.questions = d.transactions.filter((t) => fresh.has(t.id) && t.question).length;
   return result;
