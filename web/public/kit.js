@@ -192,7 +192,9 @@ export function nameCase(s) {
 
 // MARK: Lojas
 
-const GROCERY = ["SUPERMERC", "MERCADO", "EMPORIO", "SHOPPER", "ROLDAO", "SENDAS", "ASSAI", "CARREFOUR", "HIROT", "COMPANHIA BRASILEI", "HORTI", "SACOLAO", "PAO DE AC"];
+const GROCERY = ["SUPERMERC", "MERCADO", "EMPORIO", "SHOPPER", "ROLDAO", "SENDAS", "ASSAI", "CARREFOUR", "HIROT", "COMPANHIA BRASILEI", "HORTI", "SACOLAO", "PAO DE AC", "REDE INTEGRADA", "HORTUS"];
+/** O que chega pelo iFood e não é comida. */
+const GOODS = ["AMERICANAS", "UTILIDADES", "PRECOLANDIA", "PAPELARIA"];
 const PHARMACY = ["DROGAR", "DROGA", "FARMA", "RAIA"];
 
 /** Reconhece lojas comuns pelo texto do banco. */
@@ -205,6 +207,7 @@ export function identify(raw) {
     const name = nameCase(store);
     if (PHARMACY.some((p) => store.includes(p))) return { title: `iFood: ${name}`, category: "farmacia" };
     if (GROCERY.some((p) => store.includes(p))) return { title: `iFood: ${name}`, category: "mercado" };
+    if (GOODS.some((p) => store.includes(p))) return { title: `iFood: ${name}`, category: "compras" };
     return { title: name ? `iFood: ${name}` : "iFood", category: "delivery" };
   }
   if (k.includes("IFOOD") || k.startsWith("IFD")) return { title: "iFood", category: "delivery" };
@@ -739,6 +742,13 @@ export class Engine {
     return (this.base = base.length ? base : [this.current]);
   }
 
+  /** O que sai por mês e nenhuma conta, entrada ou limite cobre. Pix que volta do par abate. */
+  get outside() {
+    const base = this.averageBase, mean = (f) => Math.max(0, div(sum(base, (c) => sum(this.transactions(c).filter((t) => counts(t) && !t.billId && !t.incomeId && !isFlexible(t.category) && t.category !== "renda" && f(t)), (t) => -t.amount)), base.length));
+    const partner = mean((t) => t.category === "parceiro"), others = mean((t) => t.category !== "parceiro");
+    return { partner, others, total: partner + others };
+  }
+
   get flexAverage() { return sum(FLEXIBLE, (k) => this.average(k)); }
 
   /** Saldo das contas, com os avisos que chegaram depois da última leitura do banco. */
@@ -881,8 +891,7 @@ export class Engine {
   /** O menor entre o que a conta aguenta e o que os limites deixam. */
   get safe() {
     const c = this.current, openBills = sum(this.open(c), (b) => this.billAmount(b, c));
-    const coming = sum(this.data.incomes.filter((i) => i.enabled && isActive(i, c.key) && this.receivedFrom(i, c) === 0 && this.payday(i, c) > this.today), (i) => this.incomeAmount(i, c));
-    const free = this.balance + coming - openBills - held(this.data.plans[c.key]);
+    const free = this.balance + this.coming(c) - openBills - held(this.data.plans[c.key]);
     if (free <= 0) return { perDay: 0, reason: "empty", openBills };
     const byBalance = div(free, this.daysToNext);
     if (!this.limitsActive) return { perDay: byBalance, reason: "balance", openBills };
@@ -969,6 +978,35 @@ export class Engine {
     return left < 0 ? `Em ${after.name} faltariam ${brl0(-left)}. Guarde a sobra ou corte mais no dia a dia.` : `Em ${after.name}, no mesmo plano, sobram ${brl0(left)}.`;
   }
 
+  /** O dia em que a conta vence dentro do mês. Fim de semana e feriado passam pro próximo dia útil. */
+  dueDate(b, c) {
+    if (!b.dueDay) return null;
+    const first = `${c.start.slice(0, 7)}-01`;
+    for (const m of [first, addMonths(first, 1)]) {
+      const [y, mo] = ymd(m);
+      let d = mkDay(y, mo, Math.min(b.dueDay, lastDay(y, mo)));
+      if (d < c.start || d > c.end) continue;
+      while (!isBusinessDay(d)) d = addDays(d, 1);
+      return d;
+    }
+    return null;
+  }
+
+  /** O que ainda cai neste mês. */
+  coming(c) {
+    return sum(this.data.incomes.filter((i) => i.enabled && isActive(i, c.key) && this.receivedFrom(i, c) === 0 && this.payday(i, c) > this.today), (i) => this.incomeAmount(i, c));
+  }
+
+  /** Limites que cabem no que sobra do mês, tirando do que não é necessidade. Vazio se nem assim cabe. */
+  fitLimits(c) {
+    const f = this.forecast(c), room = f.income - f.bills - f.extras, now = (k) => (this.limitsTotal > 0 ? this.data.limits[k] ?? 0 : this.average(k));
+    const keep = sum(NEEDED, now), rest = f.limits - keep;
+    if (room <= keep || rest <= 0) return null;
+    if (room >= f.limits) return Object.fromEntries(FLEXIBLE.map((k) => [k, now(k)]));
+    return Object.fromEntries(FLEXIBLE.map((k) => [k, NEEDED.includes(k) ? now(k) : Math.trunc((now(k) * (room - keep)) / rest / 5000) * 5000]));
+  }
+
+  get alerts() { return alerts(this); }
   get advice() { return advice(this); }
 }
 
@@ -1008,6 +1046,49 @@ function makeCycles(data, today) {
 /** Sem ninguém no lugar de quem saiu, a maior entrada daquele mês abre o mês. */
 const largest = (d, month) => d.incomes.filter((i) => i.enabled && !i.variable && isActive(i, month)).reduce((a, i) => (!a || amountIn(i, month) > amountIn(a, month) ? i : a), null);
 
+// MARK: Alertas
+
+/** Mercado e farmácia são necessidade; o corte sai do resto. */
+const NEEDED = ["mercado", "farmacia"];
+export const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0] ?? "");
+
+/** O que tem prazo, do mais urgente para o menos. Cada um some quando a pessoa resolve. */
+function alerts(e) {
+  const d = e.data, c = e.current, late = [], due = [], out = [];
+  const before = e.index > 0 ? e.cycles[e.index - 1] : null;
+  for (const b of d.bills) {
+    // Do mês passado só cobra parcela que já estava anotada, para não inventar atraso.
+    for (const x of before && b.itemsFrom && b.itemsFrom <= before.key ? [before, c] : [c]) {
+      const day = e.dueDate(b, x), amount = e.billAmount(b, x);
+      if (!day || amount <= 0 || e.state(b, x).kind !== "open") continue;
+      const days = daysUntil(e.today, day), one = { b, day, days, amount, month: x.key };
+      if (days < 0) late.push(one); else if (day < e.next.start) due.push(one);
+    }
+  }
+  const add = (kind, id, title, body, more = {}) => out.push({ kind, id, title, body, ...more });
+  for (const x of late) {
+    add("late", `late-${x.b.id}-${x.month}`, `${x.b.name}: venceu em ${long(x.day)}`, `São ${brl(x.amount)} no plano, e o atraso pode ter juros. Se já pagou, marque aqui.`, { billId: x.b.id, month: x.month, days: x.days });
+  }
+  const all = [...late, ...due], total = sum(all, (x) => x.amount), has = Math.max(0, e.balance) + e.coming(c);
+  if (d.accounts.length && total > has) {
+    add("short", `short-${c.key}`, `Faltam ${brl0(total - has)} pro que vence antes do salário`,
+      `${listed(all.map((x) => x.b.name))}: ${brl(total)}. Você tem ${brl(has)} até ${long(e.next.start)}.`);
+  }
+  for (const x of due.filter((y) => y.days <= 3).sort((a, b) => a.days - b.days)) {
+    add("due", `due-${x.b.id}-${x.month}`, `${x.b.name} vence ${x.days === 0 ? "hoje" : x.days === 1 ? "amanhã" : `em ${x.days} dias`}`,
+      `São ${brl(x.amount)}, em ${long(x.day)}.${x.b.pix ? " O Pix pra pagar já está salvo." : ""}`, { billId: x.b.id, month: x.month, days: x.days });
+  }
+  const passed = daysUntil(c.start, e.today) + 1;
+  for (const l of e.lines(c)) {
+    if (!l.isLimit || passed < 5 || l.spent >= l.reference || l.spent * 2 < l.reference) continue;
+    const ends = addDays(c.start, Math.trunc((passed * l.reference) / l.spent));
+    if (daysUntil(ends, e.next.start) < 3) continue;
+    add("pace", `pace-${l.category}-${c.key}`, `${CATEGORIES[l.category]} acaba antes do salário`,
+      `Já foram ${brl0(l.spent)} de ${brl0(l.reference)}. Nesse ritmo, o limite termina em ${long(ends)}. Com ${brl0(div(-l.over, e.daysToNext))} por dia, dá até ${long(e.next.start)}.`, { category: l.category });
+  }
+  return out;
+}
+
 // MARK: Conselhos
 
 /** Sugestões com o número que as sustenta, do maior para o menor efeito. */
@@ -1015,9 +1096,20 @@ function advice(e) {
   const out = [], d = e.data, next = e.next, after = e.cycle(2);
   const add = (kind, title, body, impact, more = {}) => out.push({ kind, title, body, impact, ...more });
 
+  // Os meses à frente que não fecham, e quanto a sobra do próximo cobre.
+  const ahead = [1, 2, 3, 4].map((n) => ({ c: e.cycle(n), f: e.forecast(e.cycle(n)) })), bad = ahead.filter((x) => x.f.left < 0);
+  if (bad.length && d.incomes.length) {
+    const { c, f } = bad[0], room = f.income - f.bills - f.extras, spare = Math.max(0, ahead[0].f.left), need = sum(bad, (x) => -x.f.left);
+    const fit = e.fitLimits(bad.reduce((a, x) => (x.f.left < a.f.left ? x : a)).c), day = e.limitsTotal > 0 ? `seus limites somam ${brl0(f.limits)}` : `você costuma gastar ${brl0(f.limits)}`;
+    const base = `Entram ${brl0(f.income)} e as contas levam ${brl0(f.bills + f.extras)}. ${room > 0 ? `Sobram ${brl0(room)} pro dia a dia, e ${day}.` : "As contas sozinhas já passam do que entra."}`;
+    const more = spare >= need ? ` Guardar ${brl0(need)} de ${next.name} cobre ${bad.length === 1 ? "essa diferença" : `os ${bad.length} meses que não fecham até ${ahead[3].c.name}`}.` : "";
+    add("gap", `${c.title} não fecha: faltam ${brl0(-f.left)}`, base + more, need, { month: c.key, reserve: spare >= need ? need : null, limits: fit });
+  }
+
   for (const i of d.incomes) {
     const x = i.enabled && i.extras[next.key];
-    if (!x || x.amount <= 0) continue;
+    // Quando o mês seguinte não fecha, o conselho de cima já diz quanto guardar.
+    if (!x || x.amount <= 0 || bad.length) continue;
     const left = e.forecast(after).left;
     add("oneOff", `Guarde os ${brl0(x.amount)} a mais`, `Eles vêm de ${x.reason} e só aparecem em ${next.name}.${left < 0 ? ` Em ${after.name}, sem ele, faltam ${brl0(-left)}.` : ""}`,
       x.amount, { incomeId: i.id });
@@ -1036,8 +1128,22 @@ function advice(e) {
       `Você separou ${brl0(l.reference)} e já gastou ${brl0(l.spent)}. Dá pra compensar em outra categoria até ${long(next.start)}.`, l.over, { category: l.category });
   }
 
-  // Mercado e farmácia são necessidade; o corte sai do resto.
-  const top = FLEXIBLE.filter((c) => c !== "mercado" && c !== "farmacia").reduce((a, c) => (e.average(c) > e.average(a) ? c : a));
+  for (const b of d.bills) {
+    if (b.items?.length || b.id === d.partner?.allowanceBillId) continue;
+    const paid = e.averageBase.map((c) => e.state(b, c)).filter((s) => s.kind === "paid" && s.day).map((s) => s.amount), usual = paid.length && div(div(sum(paid, (v) => v), paid.length), 100) * 100, off = usual - b.amount;
+    if (paid.length < 2 || Math.abs(off) < 3000 || Math.abs(off) * 100 < b.amount * 15) continue;
+    add("billAmount", `${b.name} costuma dar ${brl0(usual)}`, `No plano está ${brl0(b.amount)}. Nos últimos meses vieram ${listed(paid.map(brl0))}.`, Math.abs(off), { billId: b.id, amount: usual });
+  }
+
+  // Parcelas que acabam logo e o que elas liberam.
+  for (const n of [0, 1, 2]) {
+    const c = e.cycle(n), then = e.cycle(n + 1), done = d.bills.flatMap((b) => (b.items ?? []).filter((x) => x.count && itemNumber(x, c.key) === x.count)), free = sum(done, (x) => x.amount);
+    if (free < 10_000) continue;
+    add("freed", `A partir de ${then.name} sobram ${brl0(free)} a mais`, `${done.length === 1 ? "Acaba" : "Acabam"}: ${listed(done.map((x) => x.title))}. Já escolha o destino: guardar ou adiantar outra dívida.`, div(free, 3));
+    break;
+  }
+
+  const top = FLEXIBLE.filter((c) => !NEEDED.includes(c)).reduce((a, c) => (e.average(c) > e.average(a) ? c : a));
   if (e.average(top) >= 30_000) {
     const cut = div(e.average(top), 3);
     add("topCategory", `Tirar um terço de ${CATEGORIES[top].toLowerCase()} libera ${brl0(cut)} por mês`,
@@ -1054,7 +1160,14 @@ function advice(e) {
   const inst = e.average("parcelas");
   if (inst >= 10_000) add("installments", `Parcelas levam ${brl0(inst)} por mês`, "Segurar parcelas novas por três meses devolve esse espaço aos poucos.", div(inst, 3));
 
-  if (d.partner) {
+  const loose = e.outside;
+  if (loose.total >= 50_000) {
+    const parts = [loose.partner >= 5000 && `${brl0(loose.partner)} em Pix com ${d.partner?.name ?? "seu par"}`, loose.others >= 5000 && `${brl0(loose.others)} em Pix pra pessoas e outros`].filter(Boolean);
+    add("outside", `Uns ${brl0(loose.total)} por mês saem fora do plano`, `${loose.partner >= 5000 && loose.others >= 5000 ? "São" : "É"} ${listed(parts)}, já descontado o que voltou. A previsão não conta isso, então o mês fica mais apertado do que parece.`,
+      loose.total, { partner: loose.partner >= loose.others });
+  }
+
+  if (d.partner && loose.partner < 50_000) {
     const blank = e.partnerPix(e.current).filter((t) => isOut(t) && !t.label && !t.billId), total = sum(blank, (t) => -t.amount);
     if (total >= 50_000) {
       add("unlabeled", `${brl0(total)} em Pix pra ${d.partner.name} sem rótulo`,

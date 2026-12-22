@@ -6,17 +6,19 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import { emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
+import { Engine, dayOf, emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
 import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
+import { bundle, deliver, makeKeys, notesFor, readSubscription } from "./push.js";
 import { Store } from "./store.js";
 
 const slow = promisify(scrypt);
 const MAX_BODY = 12 * 1024 * 1024;
 const SYNC_EVERY = 6 * 3_600_000;
+const HOUR = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", hourCycle: "h23" });
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
   ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 const HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=31536000", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow",
   "cross-origin-opener-policy": "same-origin", "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
@@ -82,7 +84,36 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     return syncing;
   }
 
+  // MARK: Avisos no celular
+
+  const pushKeys = () => {
+    if (!store.get("push-keys")) store.set("push-keys", makeKeys());
+    return store.get("push-keys");
+  };
+  const devices = () => {
+    const live = new Set(store.sessions().map((s) => s.hash));
+    return (store.get("push") ?? []).filter((p) => live.has(p.session));
+  };
+  let telling = null;
+
+  /** Manda o que ainda não foi dito. Se nenhum aparelho recebeu, tenta de novo na próxima volta. */
+  async function tell(now = new Date()) {
+    const list = devices(), { data } = store.latest();
+    if (!list.length || !data?.settings.onboarded) return 0;
+    const told = store.get("told") ?? {}, day = dayOf(now), fresh = notesFor(new Engine(data, day), Number(HOUR.format(now))).filter((n) => !told[n.key]);
+    if (!fresh.length) return 0;
+    const keys = pushKeys(), sent = await Promise.all(list.map((p) => deliver(p, bundle(fresh), { keys, site: p.site, fetcher })));
+    const gone = new Set(list.filter((_, i) => sent[i] === "sumiu").map((p) => p.endpoint));
+    if (gone.size) store.set("push", devices().filter((p) => !gone.has(p.endpoint)));
+    if (!sent.includes("ok")) return 0;
+    const old = dayOf(new Date(now - 100 * 86_400_000));
+    store.set("told", { ...Object.fromEntries(Object.entries(told).filter(([, d]) => d >= old)), ...Object.fromEntries(fresh.map((n) => [n.key, day])) });
+    return fresh.length;
+  }
+  const tellOnce = (now) => (telling ??= tell(now).finally(() => { telling = null; }));
+
   const timer = setInterval(() => {
+    tellOnce().catch((e) => console.error("avisos:", e.message));
     const last = store.get("sync");
     if (store.get("pluggy") && (!last || Date.now() - Date.parse(last.at) > SYNC_EVERY)) Promise.resolve().then(sync).catch((e) => console.error("sync:", e.message));
   }, 300_000);
@@ -181,6 +212,21 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
 
     "POST /api/sync": { run: async () => ({ result: await sync(), ...status() }) },
 
+    "GET /api/push": { kinds: ["web"], run: ({ session }) => ({ key: pushKeys().publicKey, on: devices().some((p) => p.session === session.hash) }) },
+    "POST /api/push": { kinds: ["web"], async run({ body, session, host }) {
+      const sub = readSubscription(body.subscription);
+      if (!sub) throw new Refusal(400, "Este navegador não mandou um endereço de aviso que eu conheça.");
+      const site = `${secure ? "https" : "http"}://${host}`;
+      const r = await deliver(sub, { key: "ligado", title: "Avisos ligados", body: "Eu te chamo quando algo vencer ou o mês apertar.", to: "hoje" }, { keys: pushKeys(), site, fetcher });
+      if (r !== "ok") throw new Refusal(502, "Não consegui mandar o aviso de teste. Tente de novo.");
+      store.set("push", [...devices().filter((p) => p.session !== session.hash && p.endpoint !== sub.endpoint), { ...sub, site, session: session.hash }]);
+      return { on: true };
+    } },
+    "DELETE /api/push": { kinds: ["web"], run({ session }) {
+      store.set("push", devices().filter((p) => p.session !== session.hash));
+      return { on: false };
+    } },
+
     // Um código só para o Atalhos: serve para anotar gasto e para mais nada.
     "POST /api/chave-avisos": { run() {
       store.dropKind("aviso");
@@ -260,7 +306,7 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     // O Railway põe o endereço de quem chamou neste cabeçalho.
     const ip = req.headers["x-real-ip"] ?? req.socket.remoteAddress;
     const out = await route.run({
-      session, ip, query: url.searchParams, body: await readBody(req),
+      session, ip, host: req.headers.host, query: url.searchParams, body: await readBody(req),
       sign(kind, name) {
         res.setHeader("set-cookie", cookie(store.addSession(kind, name), 180 * 86_400));
         return status();
@@ -294,6 +340,7 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       return send(req, res, e instanceof Refusal ? e.status : known ? 502 : 500, Buffer.from(JSON.stringify({ error: known ? e.message : "Algo deu errado aqui. Tente de novo." })), "application/json");
     }
   });
+  http.tell = tellOnce;
   http.on("close", () => {
     clearInterval(timer);
     store.close();

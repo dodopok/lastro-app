@@ -86,6 +86,7 @@ struct TransactionSheet: View {
 struct BillSheet: View {
     var id: String?
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var b = Bill(name: "", category: .casa, amount: .zero)
     @State private var value = ""
@@ -120,6 +121,12 @@ struct BillSheet: View {
             }
             FormLabel("Categoria")
             CategoryChips(selected: b.category) { b.category = $0 }
+            if let n = b.dueDay {
+                Stepper("Vence dia \(n)", value: Binding(get: { n }, set: { b.dueDay = $0 }), in: 1...31).font(.body(16, .semibold)).foregroundStyle(Tone.ink)
+                Button("Sem dia certo") { b.dueDay = nil }.buttonStyle(.big(.plain, height: 44))
+            } else {
+                Button("Avisar antes de vencer") { b.dueDay = 10 }.buttonStyle(.big(.quiet, height: 50))
+            }
             if b.category == .dividas, !b.hasItems { Field(label: "Quanto falta no total, em R$", text: $left, prompt: "0,00", keyboard: .decimalPad) }
             if !store.data.cards.isEmpty {
                 FormLabel("É a fatura de um cartão?")
@@ -132,6 +139,9 @@ struct BillSheet: View {
             Field(label: "Pix ou código pra pagar", text: $pix, prompt: "Opcional")
             Button("Salvar", action: save).buttonStyle(.big()).disabled(b.name.trimmingCharacters(in: .whitespaces).isEmpty || BRL.parse(value) == nil).padding(.top, 6)
             if let s = saved {
+                if s.category == .dividas, s.cardId == nil {
+                    Button("Ver compras e parcelas") { dismiss(); router.go(.divida(s.id)) }.buttonStyle(.big(.quiet, height: 50))
+                }
                 Button("Apagar conta") {
                     store.change("\(s.name) apagada") { d in
                         d.bills.removeAll { $0.id == s.id }

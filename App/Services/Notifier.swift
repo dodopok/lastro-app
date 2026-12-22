@@ -17,7 +17,21 @@ enum Notifier {
     /// Refaz os lembretes a partir dos dados de agora.
     static func plan(_ e: Engine) {
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["conferir", "preparar", "autorizacao"])
+        let due = e.data.bills.flatMap { b in ["conta-\(b.id)-0", "conta-\(b.id)-1", "conta-\(b.id)-7"] }
+        center.removePendingNotificationRequests(withIdentifiers: ["conferir", "preparar", "autorizacao", "semana"] + due)
+        for b in e.data.bills {
+            // Na véspera, no dia e uma semana depois. Pagou, os três somem.
+            guard let (c, day) = [e.current, e.next].lazy.compactMap({ c in e.dueDate(of: b, in: c).map { (c, $0) } }).first(where: { e.state(of: b, in: $0.0) == .open && $0.1 >= e.today.adding(days: -7) }) else { continue }
+            let value = e.amount(of: b, in: c)
+            guard value.cents > 0 else { continue }
+            add("conta-\(b.id)-1", title: "\(b.name) vence amanhã", body: "São \(BRL.format(value)).", at: day.adding(days: -1).date(hour: 10))
+            add("conta-\(b.id)-0", title: "\(b.name) vence hoje", body: "São \(BRL.format(value)).", at: day.date(hour: 9))
+            add("conta-\(b.id)-7", title: "\(b.name): venceu em \(day.long)", body: "Se já pagou, marque no Lastro.", at: day.adding(days: 7).date(hour: 10))
+        }
+        if e.data.settings.reminder, !e.data.transactions.isEmpty {
+            let monday = e.today.adding(days: (8 - e.today.weekday) % 7 == 0 ? 7 : (8 - e.today.weekday) % 7)
+            add("semana", title: "Veja como foi a sua semana", body: "O resumo do dia a dia e o que vence nos próximos dias.", at: monday.date(hour: 9))
+        }
         let n = e.questions.count
         center.setBadgeCount(n)
 
@@ -35,22 +49,29 @@ enum Notifier {
         }
     }
 
-    /// Avisa uma vez quando uma categoria passa de 80% e outra quando passa do limite.
-    static func checkLimits(_ e: Engine) {
-        guard e.data.settings.limitAlert, e.limitsActive else { return }
-        var told = Set(UserDefaults.standard.stringArray(forKey: "limites-avisados") ?? [])
+    /// O que acabou de mudar: salário que caiu, dinheiro que não cobre o que vence, limite no fim. Cada um avisa uma vez.
+    static func checkNow(_ e: Engine) {
+        var told = Set(UserDefaults.standard.stringArray(forKey: "avisados") ?? [])
         let before = told
-        for l in e.lines(in: e.current) where l.isLimit && l.reference.cents > 0 {
-            let base = "\(e.current.key)-\(l.category.rawValue)-"
-            if l.progress > 1, !told.contains(base + "100") {
-                told.formUnion([base + "100", base + "80"])
-                add(base, title: "\(l.category.name) passou do limite", body: "Foram \(BRL.rounded(l.spent)) de \(BRL.rounded(l.reference)). Dá pra compensar em outra categoria.", at: nil)
-            } else if l.progress >= 0.8, l.progress <= 1, !told.contains(base + "80") {
-                told.insert(base + "80")
-                add(base, title: "\(l.category.name) está perto do limite", body: "Restam \(BRL.rounded(-l.over)) até \(e.next.start.long).", at: nil)
+        func once(_ key: String, _ title: String, _ body: String) {
+            guard told.insert("\(e.current.key)|\(key)").inserted else { return }
+            add(key, title: title, body: body, at: nil)
+        }
+        for i in e.data.incomes {
+            let got = e.data.transactions.filter { $0.incomeId == i.id && !$0.ignored && $0.day == e.today }
+            guard !got.isEmpty else { continue }
+            let owed = e.open(in: e.current).filter { e.payer(of: $0, in: e.current)?.id == i.id }.sum { e.amount(of: $0, in: e.current) }
+            once("caiu-\(i.id)-\(e.today)", "\(i.name) caiu: \(BRL.rounded(got.sum(\.amount)))",
+                 owed.cents > 0 ? "Separe \(BRL.rounded(owed)) pras contas desta entrada antes de gastar." : "Já entrou no plano do mês.")
+        }
+        for a in e.alerts where a.kind == .short || (a.kind == .pace && e.data.settings.limitAlert) { once(a.id, a.title, a.body) }
+        if e.data.settings.limitAlert {
+            for l in e.lines(in: e.current) where l.isLimit && l.reference.cents > 0 && l.over.cents > 0 {
+                once("passou-\(l.category.rawValue)", "\(l.category.name) passou do limite",
+                     "Foram \(BRL.rounded(l.spent)) de \(BRL.rounded(l.reference)). Dá pra compensar em outra categoria até \(e.next.start.long).")
             }
         }
-        if told != before { UserDefaults.standard.set(told.filter { $0.hasPrefix(e.current.key) }, forKey: "limites-avisados") }
+        if told != before { UserDefaults.standard.set(told.filter { $0.hasPrefix(e.current.key) }, forKey: "avisados") }
     }
 
     private static func next(hour: Int) -> Date {

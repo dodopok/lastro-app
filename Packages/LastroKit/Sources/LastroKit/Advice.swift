@@ -4,6 +4,12 @@ import Foundation
 public struct Advice: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case dayToDay, topCategory(Category), oneOff(incomeId: String), dry([Dry]), installments, unlabeled, overLimit(Category)
+        /// Um mês à frente que não fecha: quanto guardar do próximo e os limites que cabem.
+        case gap(reserve: Money?, limits: [Category: Money]?)
+        case billAmount(billId: String, amount: Money)
+        case freed
+        /// Dinheiro que sai sem estar em conta nem limite.
+        case outside(partner: Bool)
     }
     public struct Dry: Equatable, Sendable {
         public var cycle: Cycle
@@ -24,7 +30,21 @@ extension Engine {
         var out: [Advice] = []
         let next = self.next, after = cycle(2)
 
-        for i in data.incomes where i.enabled {
+        // Os meses à frente que não fecham, e quanto a sobra do próximo cobre.
+        let ahead = (1...4).map { (c: cycle($0), f: forecast(cycle($0))) }, bad = ahead.filter { $0.f.left.isNegative }
+        if let (c, f) = bad.first, !data.incomes.isEmpty {
+            let room = f.income - f.bills - f.extras, spare = max(.zero, ahead[0].f.left), need = bad.sum { -$0.f.left }
+            let day = limitsTotal.cents > 0 ? "seus limites somam \(BRL.rounded(f.limits))" : "você costuma gastar \(BRL.rounded(f.limits))"
+            let rest = room.cents > 0 ? "Sobram \(BRL.rounded(room)) pro dia a dia, e \(day)." : "As contas sozinhas já passam do que entra."
+            let span = bad.count == 1 ? "essa diferença" : "os \(bad.count) meses que não fecham até \(ahead[3].c.name)"
+            let more = spare >= need ? " Guardar \(BRL.rounded(need)) de \(next.name) cobre \(span)." : ""
+            out.append(Advice(kind: .gap(reserve: spare >= need ? need : nil, limits: fitLimits(bad.min { $0.f.left < $1.f.left }!.c)),
+                              title: "\(c.title) não fecha: faltam \(BRL.rounded(-f.left))",
+                              body: "Entram \(BRL.rounded(f.income)) e as contas levam \(BRL.rounded(f.bills + f.extras)). \(rest)\(more)", impact: need))
+        }
+
+        // Quando o mês seguinte não fecha, o conselho de cima já diz quanto guardar.
+        for i in data.incomes where i.enabled && bad.isEmpty {
             if let x = i.extras[next.key], x.amount.cents > 0 {
                 let left = forecast(after).left
                 let tail = left.isNegative ? " Em \(after.name), sem ele, faltam \(BRL.rounded(-left))." : ""
@@ -47,8 +67,26 @@ extension Engine {
                               impact: l.over))
         }
 
-        // Mercado e farmácia são necessidade; o corte sai do resto.
-        let cuttable = Category.flexible.filter { $0 != .mercado && $0 != .farmacia }
+        for b in data.bills where !b.hasItems && b.id != data.partner?.allowanceBillId {
+            let paid = averageBase.compactMap { c -> Money? in if case .paid(let v, .some) = state(of: b, in: c) { v } else { nil } }
+            guard paid.count >= 2 else { continue }
+            let usual = Money(cents: paid.sum { $0 }.divided(by: paid.count).divided(by: 100).cents * 100), off = usual - b.amount
+            guard off.magnitude.cents >= 3000, off.magnitude.cents * 100 >= b.amount.cents * 15 else { continue }
+            out.append(Advice(kind: .billAmount(billId: b.id, amount: usual), title: "\(b.name) costuma dar \(BRL.rounded(usual))",
+                              body: "No plano está \(BRL.rounded(b.amount)). Nos últimos meses vieram \(listed(paid.map(BRL.rounded))).", impact: off.magnitude))
+        }
+
+        // Parcelas que acabam logo e o que elas liberam.
+        for n in 0...2 {
+            let c = cycle(n), done = data.bills.flatMap { $0.items ?? [] }.filter { x in x.count != nil && x.number(in: c.key) == x.count }, free = done.sum(\.amount)
+            guard free.cents >= 10_000 else { continue }
+            out.append(Advice(kind: .freed, title: "A partir de \(cycle(n + 1).name) sobram \(BRL.rounded(free)) a mais",
+                              body: "\(done.count == 1 ? "Acaba" : "Acabam"): \(listed(done.map(\.title))). Já escolha o destino: guardar ou adiantar outra dívida.",
+                              impact: free.divided(by: 3)))
+            break
+        }
+
+        let cuttable = Category.flexible.filter { !Category.needed.contains($0) }
         if let top = cuttable.max(by: { average($0) < average($1) }), average(top).cents >= 30_000 {
             let cut = average(top).divided(by: 3)
             out.append(Advice(kind: .topCategory(top), title: "Tirar um terço de \(top.name.lowercased()) libera \(BRL.rounded(cut)) por mês",
@@ -69,7 +107,17 @@ extension Engine {
                               body: "Segurar parcelas novas por três meses devolve esse espaço aos poucos.", impact: inst.divided(by: 3)))
         }
 
-        if let p = data.partner {
+        let loose = outside
+        if loose.total.cents >= 50_000 {
+            var parts: [String] = []
+            if loose.partner.cents >= 5000 { parts.append("\(BRL.rounded(loose.partner)) em Pix com \(data.partner?.name ?? "seu par")") }
+            if loose.others.cents >= 5000 { parts.append("\(BRL.rounded(loose.others)) em Pix pra pessoas e outros") }
+            out.append(Advice(kind: .outside(partner: loose.partner >= loose.others), title: "Uns \(BRL.rounded(loose.total)) por mês saem fora do plano",
+                              body: "\(parts.count == 2 ? "São" : "É") \(listed(parts)), já descontado o que voltou. A previsão não conta isso, então o mês fica mais apertado do que parece.",
+                              impact: loose.total))
+        }
+
+        if let p = data.partner, loose.partner.cents < 50_000 {
             let blank = partnerPix(in: current).filter { $0.isOut && $0.label == nil && $0.billId == nil }
             let total = blank.sum(\.spent)
             if total.cents >= 50_000 {

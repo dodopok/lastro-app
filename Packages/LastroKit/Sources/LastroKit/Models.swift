@@ -277,6 +277,8 @@ public struct Bill: Identifiable, Hashable, Codable, Sendable {
     public var items: [Item]?
     /// Primeiro mês em que as compras estavam anotadas.
     public var itemsFrom: String?
+    /// Dia do mês em que vence. Com ele, o app avisa antes.
+    public var dueDay: Int?
 
     public struct Item: Identifiable, Hashable, Codable, Sendable {
         public var id: String

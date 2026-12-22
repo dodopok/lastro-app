@@ -97,7 +97,7 @@ final class AppStore {
             }
         }
         Notifier.plan(engine)
-        Notifier.checkLimits(engine)
+        Notifier.checkNow(engine)
     }
 
     /// Espera a gravação terminar. Os atalhos rodam com o app fechado e podem ser cortados logo depois.

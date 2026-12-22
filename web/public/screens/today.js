@@ -1,6 +1,6 @@
 // Hoje, Conselhos e Posso comprar?
-import { CATEGORIES, brl, brl0, cap, emptyPlan, full, long, round, short } from "../kit.js";
-import { S, change, go, incomeOf, limit, openSheet } from "../state.js";
+import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short } from "../kit.js";
+import { S, billOf, change, go, incomeOf, limit, openSheet } from "../state.js";
 import { BigMoney, Block, CategoryRow, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, Strip, html, useState } from "../ui.js";
 
 function explain(e) {
@@ -15,6 +15,14 @@ function explain(e) {
 
 const Band = ({ title, sub, onClick }) => html`<button class="band" onClick=${onClick}><span><b>${title}</b><small>${sub}</small></span><${Icon} name="seta" /></button>`;
 const BROKEN = ["LOGIN_ERROR", "OUTDATED", "WAITING_USER_INPUT"];
+
+/** O que tem prazo. Cada um traz o que fazer e some quando está resolvido. */
+function Alert({ a }) {
+  const bill = billOf(a.billId);
+  return html`<article class=${`alert${a.kind === "late" || a.kind === "short" ? " hot" : ""}`}><h3>${a.title}</h3><p class="soft">${a.body}</p>
+    ${bill && html`<div class="two"><button class="big quiet" onClick=${() => change(`${bill.name}: paga`, (d) => { d.bills.find((b) => b.id === bill.id).marks[a.month] = "paid"; })}>Já paguei</button><button class="big plain" onClick=${() => openSheet("conta", bill.id)}>Ver a conta</button></div>`}
+    ${a.kind === "pace" && html`<button class="big quiet" onClick=${() => go(`extrato/${a.category}`)}>Ver os gastos</button>`}</article>`;
+}
 
 export function Today() {
   const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), broken = S.data.items.find((i) => BROKEN.includes(i.status));
@@ -32,6 +40,7 @@ export function Today() {
     ${broken && html`<${Band} title=${`${broken.name} parou de atualizar`} sub="Entre no Meu Pluggy e autorize de novo" onClick=${() => go("bancos")} />`}
     ${n > 0 ? html`<${Band} title=${n === 1 ? "1 coisa pra conferir" : `${n} coisas pra conferir`} sub=${`Os outros ${e.understood} lançamentos já entendi`} onClick=${() => go("conferir")} />`
       : S.data.transactions.length > 0 && html`<p class="band calm" style=${{ justifyContent: "flex-start", fontWeight: 600 }}><${Icon} name="certo" />Tudo conferido com o banco</p>`}
+    ${e.alerts.length > 0 && html`<${Block} title="Pra resolver" top="20"><div class="alerts">${e.alerts.map((a) => html`<${Alert} key=${a.id} a=${a} />`)}</div><//>`}
     <div class="grid">
       <${Block} top="20">
         <${NavRow} icon="contas" title=${plan?.done ? `${e.next.title} está planejado` : `Prepare ${e.next.name} até ${long(e.next.start)}`}
@@ -54,6 +63,24 @@ const Done = ({ children }) => html`<p class="strong green" style=${{ display: "
 
 function Action({ a }) {
   const e = S.engine, next = e.next, quiet = (text, to) => html`<button class="big quiet" onClick=${() => go(to)}>${text}</button>`;
+  if (a.kind === "gap") {
+    const kept = S.data.plans[next.key]?.reserve ?? 0, cuts = a.limits && FLEXIBLE.filter((c) => a.limits[c] < (e.limitsTotal > 0 ? limit(c) : e.average(c)));
+    return html`${a.reserve && (kept >= a.reserve ? html`<${Done}>${`${brl0(kept)} já estão na reserva de ${next.name}`}<//>`
+        : html`<button class="big" onClick=${() => change(`Reserva de ${next.name}: ${brl0(a.reserve)}`, (d) => { d.plans[next.key] = { ...emptyPlan(), ...d.plans[next.key], reserve: a.reserve }; })}>Guardar ${brl0(a.reserve)} de ${next.name}</button>`)}
+      ${cuts?.length > 0 && html`<p class="strong small" style=${{ marginTop: "6px" }}>${a.reserve ? "Ou gaste menos, com estes limites:" : "Com estes limites, fecha:"}</p>
+        <div>${cuts.map((c) => html`<div class="pair" key=${c}><span>${CATEGORIES[c]}</span><span><span class="muted">${brl0(e.limitsTotal > 0 ? limit(c) : e.average(c))} pra </span><b>${brl0(a.limits[c])}</b></span></div>`)}</div>
+        <button class="big quiet" onClick=${() => {
+          const had = e.limitsActive;
+          change("Limites ajustados", (d) => {
+            Object.assign(d.limits, a.limits);
+            if (!had) d.settings.limitsFrom ??= next.start;
+          });
+        }}>Usar estes limites</button>`}
+      ${!a.reserve && !cuts?.length && quiet("Rever as contas", "contas")}`;
+  }
+  if (a.kind === "billAmount") return html`<button class="big quiet" onClick=${() => change(`${billOf(a.billId).name}: ${brl0(a.amount)}`, (d) => { d.bills.find((b) => b.id === a.billId).amount = a.amount; })}>Usar ${brl0(a.amount)} no plano</button>`;
+  if (a.kind === "outside") return quiet("Dizer o que foi", a.partner ? "parceiro" : "extrato/pessoas");
+  if (a.kind === "freed") return quiet("Ver as dívidas", "cartoes");
   if (a.kind === "dayToDay") return html`<button class="big" onClick=${() => go("limites")}>Definir limites</button>`;
   if (a.kind === "topCategory") {
     const c = a.category, cut = round((e.average(c) * 2) / 3 / 5000) * 5000;

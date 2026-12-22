@@ -38,6 +38,17 @@ struct AdviceScreen: View {
     private func action(_ a: Advice) -> some View {
         let next = store.engine.next
         switch a.kind {
+        case .gap(let reserve, let limits): gap(reserve, limits)
+        case .billAmount(let id, let amount):
+            Button("Usar \(BRL.rounded(amount)) no plano") {
+                guard let b = store.data.bills.first(where: { $0.id == id }) else { return }
+                store.change("\(b.name): \(BRL.rounded(amount))") { d in if let i = d.bills.firstIndex(where: { $0.id == id }) { d.bills[i].amount = amount } }
+            }
+            .buttonStyle(.big(.quiet, height: 50))
+        case .freed:
+            Button("Ver as dívidas") { router.go(.cartoes) }.buttonStyle(.big(.quiet, height: 50))
+        case .outside(let partner):
+            Button("Dizer o que foi") { if partner { router.go(.parceiro) } else { router.show(.categoria(.pessoas)) } }.buttonStyle(.big(.quiet, height: 50))
         case .dayToDay:
             Button("Definir limites") { router.go(.limites) }.buttonStyle(.big())
         case .topCategory(let c):
@@ -87,6 +98,44 @@ struct AdviceScreen: View {
             Button("Ver os gastos") { router.show(.categoria(c)) }.buttonStyle(.big(.quiet, height: 50))
         }
     }
+
+    /// Guardar da sobra do próximo mês ou gastar menos, com os limites já calculados.
+    @ViewBuilder
+    private func gap(_ reserve: Money?, _ limits: [Category: Money]?) -> some View {
+        let e = store.engine, next = e.next, kept = store.data.plans[next.key]?.reserve ?? .zero
+        let cuts = Category.flexible.filter { c in limits.map { ($0[c] ?? .zero) < now(c) } ?? false }
+        if let reserve {
+            if kept >= reserve { done("\(BRL.rounded(kept)) já estão na reserva de \(next.name)") } else {
+                Button("Guardar \(BRL.rounded(reserve)) de \(next.name)") {
+                    store.change("Reserva de \(next.name): \(BRL.rounded(reserve))") { d in
+                        var p = d.plans[next.key] ?? MonthPlan()
+                        p.reserve = reserve
+                        d.plans[next.key] = p
+                    }
+                }
+                .buttonStyle(.big())
+            }
+        }
+        if let limits, !cuts.isEmpty {
+            Text(reserve == nil ? "Com estes limites, fecha:" : "Ou gaste menos, com estes limites:").font(.body(14, .semibold)).foregroundStyle(Tone.ink).padding(.top, 6)
+            VStack(spacing: 0) {
+                ForEach(cuts, id: \.self) { c in PairRow(c.name, "\(BRL.rounded(now(c))) pra \(BRL.rounded(limits[c] ?? .zero))") }
+            }
+            Button("Usar estes limites") {
+                let had = e.limitsActive
+                store.change("Limites ajustados") { d in
+                    for (c, v) in limits { d.limits[c.rawValue] = v }
+                    if !had, d.settings.limitsFrom == nil { d.settings.limitsFrom = next.start }
+                }
+            }
+            .buttonStyle(.big(.quiet, height: 50))
+        }
+        if reserve == nil, cuts.isEmpty {
+            Button("Rever as contas") { router.tab = .contas }.buttonStyle(.big(.quiet, height: 50))
+        }
+    }
+
+    private func now(_ c: Category) -> Money { store.engine.limitsTotal.cents > 0 ? store.data.limit(c) : store.engine.average(c) }
 
     private func done(_ t: String) -> some View {
         Label(t, systemImage: "checkmark").font(.body(16, .semibold)).foregroundStyle(Tone.green).transition(.scale.combined(with: .opacity))

@@ -71,6 +71,7 @@ struct PartnerScreen: View {
         let pix = e.partnerPix(in: c), sent = pix.filter(\.isOut), back = pix.filter { !$0.isOut }.sum(\.amount)
         let allowance = store.data.bills.first { $0.id == store.data.partner?.allowanceBillId }
         let blank = sent.filter { $0.label == nil && $0.billId == nil }.sum(\.spent)
+        let older = unlabeled(e)
         Page(store.partnerName) {
             Lead("\(sent.count) Pix desde \(c.start.long). Separo mesada, faturas e casa pra você não misturar.")
             HStack(spacing: 10) {
@@ -114,7 +115,20 @@ struct PartnerScreen: View {
                     ForEach(sent.sorted { $0.amount < $1.amount }.prefix(12)) { t in PixLabelRow(t: t) }
                 }
             }
+            if !older.isEmpty {
+                Block("Meses anteriores, sem rótulo", note: "Os maiores. Dizer o que foi deixa a média certa.") {
+                    ForEach(older) { t in PixLabelRow(t: t) }
+                }
+            }
         }
+    }
+
+    /// Os dois meses anteriores também contam na média, então dá para rotular os maiores.
+    private func unlabeled(_ e: Engine) -> [Tx] {
+        let past = e.withData.filter { $0 != e.current }.suffix(2)
+        let all: [Tx] = past.flatMap { e.partnerPix(in: $0) }
+        let blank = all.filter { $0.isOut && $0.label == nil && $0.billId == nil && $0.spent.cents >= 10_000 }
+        return Array(blank.sorted { $0.amount < $1.amount }.prefix(12))
     }
 }
 

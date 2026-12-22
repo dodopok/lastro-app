@@ -39,7 +39,9 @@ export function snapshot(d, today) {
   }
   add("sem dono", e.unclaimed.map((u) => `${u.pattern} ${u.list.length} ${u.total}`));
   add("mudou", d.incomes.map((i) => e.drift(i) ?? 0));
+  for (const a of e.alerts) add("alerta", `${a.id} | ${a.title} | ${a.body}`);
   for (const a of e.advice) add("conselho", `${a.title} | ${a.body} | ${a.impact}`);
+  add("cabe", [0, 1, 2, 3].map((o) => { const l = e.fitLimits(e.cycle(o)); return l ? k.FLEXIBLE.map((c) => l[c]).join(",") : "-"; }).join(" "));
   add("perguntas", `${e.questions.length} ${e.understood}`);
   return out;
 }
