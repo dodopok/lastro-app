@@ -269,6 +269,11 @@ public struct Engine: Sendable {
             public var without: Money
             public var with: Money
             public var id: String { cycle.key }
+            public init(cycle: Cycle, without: Money, with: Money) {
+                self.cycle = cycle
+                self.without = without
+                self.with = with
+            }
         }
         public var verdict: Verdict
         public var months: [Month]
