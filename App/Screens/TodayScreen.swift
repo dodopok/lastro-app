@@ -110,6 +110,11 @@ struct TodayScreen: View {
     @ViewBuilder
     private var attention: some View {
         let n = e.questions.count
+        if store.isStale {
+            band(store.signedOut ? "Entre de novo pra atualizar" : "Sem contato com a web", store.lastReading, Tone.tile) {
+                if store.signedOut { router.go(.web) } else { Task { await store.sync(manual: true) } }
+            }
+        }
         if store.isDemo {
             band("Você está vendo dados de exemplo", "Toque pra usar os seus", Tone.tile) { router.go(.ajustes) }
         }
@@ -153,6 +158,15 @@ struct TodayScreen: View {
             .background(fill)
         }
         .buttonStyle(.press)
+    }
+}
+
+extension AppStore {
+    /// "Esta é a leitura de 22 de dezembro, às 18:05"
+    var lastReading: String {
+        guard let readAt else { return "Esta é a última leitura" }
+        let time = readAt.formatted(.dateTime.hour().minute().locale(Locale(identifier: "pt_BR")))
+        return "Esta é a leitura de \(Day(date: readAt).long), às \(time)"
     }
 }
 

@@ -7,7 +7,7 @@ final class ScreensTests: XCTestCase {
 
     private func launch(_ args: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-fotos", "-dia", "2026-12-21"] + args
+        app.launchArguments = ["-fotos"] + args
         app.launch()
         return app
     }
@@ -43,11 +43,9 @@ final class ScreensTests: XCTestCase {
         }
     }
 
-    /// O modo das fotos não grava nada. Aqui o app grava e agenda avisos de verdade, e tem que abrir de novo.
-    /// No dia 29 cai um salário no exemplo, e isso dispara um aviso na hora.
+    /// O modo das fotos não grava nada. Aqui o app lembra que está no exemplo, e tem que abrir de novo.
     func testGravaEAbreDeNovo() {
         let app = XCUIApplication()
-        app.launchArguments = ["-dia", "2026-12-29"]
         app.launch()
         let demo = app.buttons["Ver com dados de exemplo"]
         if demo.waitForExistence(timeout: 10) { demo.tap() }
@@ -76,6 +74,8 @@ final class ScreensTests: XCTestCase {
         for k in ["9", "0", "0", "00"] { app.buttons[k].tap() }
         Thread.sleep(forTimeInterval: 1)
         photo(app, "comprar-900")
+        // Quem faz a conta é o servidor, e o exemplo não tem um.
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "No exemplo eu não faço essa conta")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Digite o valor"].exists)
     }
 

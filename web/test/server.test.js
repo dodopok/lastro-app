@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createLastro } from "../server.js";
 
-const demo = () => structuredClone(JSON.parse(readFileSync(new URL("../../Packages/LastroKit/Tests/LastroKitTests/golden.json", import.meta.url))).cases[0].data);
+const demo = () => structuredClone(JSON.parse(readFileSync(new URL("./golden.json", import.meta.url))).cases[0].data);
 const secret = "x".repeat(40), dir = mkdtempSync(join(tmpdir(), "lastro-")), PASS = "uma senha comprida";
 let app, root, cookie = "", token = "";
 

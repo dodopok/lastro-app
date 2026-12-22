@@ -1,4 +1,4 @@
-// As contas do Lastro, iguais às do LastroKit em Swift. O servidor e o navegador usam este mesmo arquivo.
+// As contas do Lastro. O servidor e o navegador usam este mesmo arquivo, e o app do iPhone recebe os resultados prontos (`view.js`).
 // Dinheiro é sempre inteiro em centavos, dia é "2026-12-21" e instante é "2026-12-21T10:00:00Z", como no arquivo do app.
 import { KNOWN } from "./merchants.js";
 
@@ -503,7 +503,7 @@ function twin(d, e, taken) {
   return best ? best.i : -1;
 }
 
-const newestFirst = (a, b) => cmp(b.day, a.day) || cmp(b.createdAt, a.createdAt) || cmp(b.id, a.id);
+export const newestFirst = (a, b) => cmp(b.day, a.day) || cmp(b.createdAt, a.createdAt) || cmp(b.id, a.id);
 
 /** Uma regra com o nome da própria pessoa pegaria todo Pix entre as contas dela como se fosse renda. */
 const tooBroad = (d, pattern, incoming) => incoming && [...d.settings.ownMatchers, ...d.incomes.flatMap((i) => i.matchers)].some((m) => key(m).includes(pattern));
@@ -618,27 +618,29 @@ function groupSplits(d, fresh) {
 
 const NOTICE_PREFIX = { compra: "COMPRA", pixEnviado: "PIX ENVIADO", pixRecebido: "PIX RECEBIDO", estorno: "ESTORNO", pagamento: "PAGAMENTO" };
 
-/** Anota um aviso do banco. Devolve o lançamento quando criou um. */
-export function registerNotice(d, text, at = new Date()) {
+/** Anota um aviso do banco. Devolve o lançamento quando criou um. Com `id`, o mesmo aviso mandado de novo não entra duas vezes. */
+export function registerNotice(d, text, at = new Date(), id = null) {
+  if (id && d.notices.some((n) => n.id === id)) return null;
   const n = parseNotice(text);
   if (!n) {
-    logNotice(d, text, "ignorado", at);
+    logNotice(d, text, "ignorado", at, undefined, id);
     return null;
   }
   const amount = n.kind === "pixRecebido" || n.kind === "estorno" ? n.amount : -n.amount;
-  return register(d, amount, `${NOTICE_PREFIX[n.kind]} ${n.party}`.trim(), n.cardHint, text, at);
+  return register(d, amount, `${NOTICE_PREFIX[n.kind]} ${n.party}`.trim(), n.cardHint, text, at, id);
 }
 
 /** Anota uma compra por aproximação, vinda da Carteira do iPhone. */
-export function registerPurchase(d, amount, merchant, card, at = new Date()) {
-  return amount > 0 ? register(d, -amount, `COMPRA ${merchant}`.trim(), card, `Apple Pay: ${brl(amount)} em ${merchant}`, at) : null;
+export function registerPurchase(d, amount, merchant, card, at = new Date(), id = null) {
+  if (id && d.notices.some((n) => n.id === id)) return null;
+  return amount > 0 ? register(d, -amount, `COMPRA ${merchant}`.trim(), card, `Apple Pay: ${brl(amount)} em ${merchant}`, at, id) : null;
 }
 
-function register(d, amount, raw, cardHint, text, at) {
+function register(d, amount, raw, cardHint, text, at, id) {
   const before = new Set(d.transactions.map((t) => t.id));
   ingest(d, [{ cardId: cardHint ? cardFor(d, cardHint)?.id : undefined, day: dayOf(at), amount, raw, source: "aviso", createdAt: stamp(at) }]);
   const t = d.transactions.find((x) => !before.has(x.id)) ?? null;
-  logNotice(d, text, t ? "anotado" : "repetido", at, t?.id);
+  logNotice(d, text, t ? "anotado" : "repetido", at, t?.id, id);
   return t;
 }
 
@@ -653,8 +655,8 @@ function cardFor(d, hint) {
   });
 }
 
-function logNotice(d, text, outcome, at, transactionId) {
-  d.notices.unshift(compact({ id: newId(), at: stamp(at), text, outcome, transactionId }));
+function logNotice(d, text, outcome, at, transactionId, id) {
+  d.notices.unshift(compact({ id: id ?? newId(), at: stamp(at), text, outcome, transactionId }));
   d.notices.length = Math.min(d.notices.length, 40);
 }
 
@@ -771,6 +773,21 @@ export function itemNumber(x, month) {
   return n >= 1 && (!x.count || n <= x.count) ? n : null;
 }
 export const itemsDue = (b, month) => sum((b.items ?? []).filter((x) => itemNumber(x, month)), (x) => x.amount);
+
+/** Troca as compras de uma dívida e guarda na conta o valor do próximo mês a pagar. */
+export function setItems(d, billId, items, month) {
+  const b = d.bills.find((x) => x.id === billId);
+  if (!b) return;
+  b.items = items;
+  if (!items.length) {
+    delete b.items;
+    delete b.itemsFrom;
+    return;
+  }
+  b.itemsFrom ??= month;
+  delete b.debtLeft;
+  b.amount = itemsDue(b, month) || b.amount;
+}
 
 /** Lê uma lista colada, uma compra por linha: "Geladeira 3/10 249,90". A parcela escrita é a de `month`. */
 export function parseItems(text, month) {

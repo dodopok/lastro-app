@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as k from "../public/kit.js";
 
-const golden = JSON.parse(readFileSync(new URL("../../Packages/LastroKit/Tests/LastroKitTests/golden.json", import.meta.url)));
+const golden = JSON.parse(readFileSync(new URL("./golden.json", import.meta.url)));
 
 export function snapshot(d, today) {
   const e = new k.Engine(d, today), out = [], add = (a, b) => out.push(`${a}=${b}`);

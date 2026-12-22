@@ -159,12 +159,15 @@ private struct PixLabelRow: View {
 
     private func chip(_ name: String, _ l: PixLabel) -> some View {
         Chip(title: name, on: t.label == l) {
-            store.change { d in
-                if t.label == l, let i = d.transactions.firstIndex(where: { $0.id == t.id }) {
+            if t.label == l {
+                store.change { d in
+                    guard let i = d.transactions.firstIndex(where: { $0.id == t.id }) else { return }
                     d.transactions[i].label = nil
                     d.transactions[i].billId = nil
                     d.transactions[i].category = .parceiro
-                } else { d.answer(t.id, label: l) }
+                }
+            } else {
+                store.change(action: .answer(.init(id: t.id, label: l))) { d in d.preview(t.id) { $0.label = l } }
             }
         }
     }

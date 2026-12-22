@@ -14,7 +14,8 @@ struct Onboarding: View {
     @State private var picking = false
     @State private var entering = false
     @State private var file: IncomingFile?
-    @State private var problem: String?
+    /// O que a pessoa ia fazer quando precisou entrar no servidor.
+    @State private var after: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -33,7 +34,7 @@ struct Onboarding: View {
         .sensoryFeedback(.impact(weight: .light), trigger: step)
         .importer($picking, into: $file, store: store)
         .onChange(of: file?.id) { take() }
-        .sheet(isPresented: $entering) { WebEntry { entered() }.presentationDetents([.large]) }
+        .sheet(isPresented: $entering) { WebEntry(address: "") { entered() }.presentationDetents([.large]) }
         .onChange(of: store.data.incomes.count) { old, new in
             // O arquivo também pode chegar por "Abrir com".
             if step == .welcome, old == 0, new > 0 { move(.salary) }
@@ -68,7 +69,7 @@ struct Onboarding: View {
     @ViewBuilder
     private var screen: some View {
         switch step {
-        case .welcome: Welcome(open: { picking = true }, web: { entering = true }, blank: { move(.salary) }, demo: { store.useDemo() })
+        case .welcome: Welcome(open: { signedIn { picking = true } }, web: { after = nil; entering = true }, blank: { signedIn { move(.salary) } }, demo: { store.useDemo() })
         case .salary: OnSalary { move(.bills) }
         case .bills: OnBills { move(.daily) }
         case .daily: OnDaily { move(.notices) }
@@ -83,19 +84,21 @@ struct Onboarding: View {
         withAnimation(.smooth(duration: 0.4)) { step = s }
     }
 
+    /// Os dados moram no servidor, então montar tudo aqui começa por entrar nele.
+    private func signedIn(_ then: @escaping () -> Void) {
+        if store.server != nil { then() } else {
+            after = then
+            entering = true
+        }
+    }
+
     /// No começo só o arquivo do Lastro faz sentido. Extrato entra depois.
     private func take() {
         guard let f = file else { return }
         file = nil
-        switch f.content {
-        case .lastro(var d):
-            d.settings.onboarded = false
-            store.replace(with: d)
-            store.say("\(d.transactions.count) lançamentos no lugar")
-            move(.salary)
-        case .statement(let e, let balance, _):
-            store.add(e, balance: balance, cardId: nil)
-            move(.salary)
+        Task {
+            let ok = f.content.content.kind == .lastro ? await store.replace(with: f.content, start: true) : await store.add(f.content, cardId: nil)
+            if ok { move(.salary) }
         }
     }
 
@@ -105,6 +108,9 @@ struct Onboarding: View {
         if store.data.settings.onboarded {
             router.home()
             router.go(.avisos)
+        } else if let then = after {
+            after = nil
+            then()
         } else if step == .welcome {
             move(.salary)
         }
@@ -262,7 +268,8 @@ private struct OnBills: View {
                 Flow {
                     ForEach(Self.common.filter { x in !bills.contains { $0.name == x.0 } }, id: \.0) { x in
                         Chip(title: "+ \(x.0)", on: false) {
-                            store.change { $0.bills.append(Bill(name: x.0, category: x.1, amount: .zero, incomeId: store.anchor?.id)) }
+                            let b = Bill(name: x.0, category: x.1, amount: .zero, incomeId: store.anchor?.id)
+                            store.change { $0.bills.append(b) }
                         }
                     }
                 }

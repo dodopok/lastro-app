@@ -1,7 +1,7 @@
 import Foundation
 import LastroKit
 
-/// Onde mora a versão web e a chave deste iPhone para falar com ela.
+/// Onde mora o servidor e a chave deste iPhone para falar com ele.
 struct ServerKey: Codable, Equatable, Sendable {
     var address: String
     var token: String
@@ -21,28 +21,37 @@ struct ServerKey: Codable, Equatable, Sendable {
 actor ServerClient {
     enum Failure: LocalizedError, Equatable {
         case address, signedOut, offline, format, refused(String)
+        /// O servidor entendeu o pedido e disse que ele não serve. Repetir dá no mesmo.
+        case invalid(String)
+        /// Os dados de exemplo não têm servidor.
+        case example
 
         var errorDescription: String? {
             switch self {
             case .address: "Esse endereço não parece certo. Copie do navegador, começando com https."
             case .signedOut: "A versão web pediu pra entrar de novo."
             case .offline: "Não consegui falar com a versão web agora. Tento de novo depois."
+            case .example: "No exemplo eu não faço essa conta. Entre com os seus dados."
             case .format: "A versão web respondeu algo que eu não entendi."
-            case .refused(let text): text
+            case .refused(let text), .invalid(let text): text
             }
         }
     }
 
-    struct Banks: Decodable, Sendable { var error: String? }
-
-    struct Status: Decodable, Sendable {
-        var rev: Int
-        var pluggy: Banks?
+    /// Uma leitura e os bytes dela, que vão para o disco do jeito que vieram.
+    struct Fresh: Sendable {
+        var raw: Data
+        var snapshot: Snapshot
     }
 
-    struct Copy: Decodable, Sendable {
-        var rev: Int
-        var data: AppData?
+    enum Answer: Sendable {
+        case same(Snapshot.Banks)
+        case new(Fresh)
+    }
+
+    private struct Same: Decodable {
+        var rev: Int?
+        var banks: Snapshot.Banks
     }
 
     private struct Login: Decodable { var token: String }
@@ -54,6 +63,10 @@ actor ServerClient {
 
     private struct LoginBody: Encodable { var password, device: String }
     private struct PushBody: Encodable { var base: Int; var data: AppData }
+    private struct UndoBody: Encodable { var before, after: Int }
+    private struct AskBody: Encodable { var question: String; var args: [String: JSONValue] }
+    /// Resposta que não interessa.
+    private struct Done: Decodable {}
 
     private let key: ServerKey
     private let session: URLSession
@@ -77,32 +90,55 @@ actor ServerClient {
         }
     }
 
-    func status() async throws -> Status { try await call("GET", "/api/estado") }
+    /// Os dados e as contas. Se nada mudou desde `mark`, volta só o estado dos bancos.
+    func reading(mark: String?) async throws -> Answer {
+        let raw = try await fetch("GET", "/api/app" + (mark.map { "?marca=\($0)" } ?? ""))
+        let same: Same = try decode(raw)
+        return same.rev == nil ? .same(same.banks) : .new(try fresh(raw))
+    }
 
-    /// Sem novidade, volta só o número da versão.
-    func pull(since rev: Int) async throws -> Copy { try await call("GET", "/api/dados?rev=\(rev)") }
+    func send(_ r: Ledger.Request) async throws -> (ChangeAnswer, Fresh) {
+        let raw = switch r {
+        case .change(_, let body): try await fetch("POST", "/api/app/mudar", body, timeout: 30)
+        case .undo(_, let before, let after): try await fetch("POST", "/api/app/desfazer", UndoBody(before: before, after: after), timeout: 30)
+        }
+        return (try decode(raw), try fresh(raw))
+    }
 
-    /// Se outro aparelho mudou algo no meio, volta com as duas mudanças juntas.
-    func push(_ data: AppData, base: Int) async throws -> Copy { try await call("PUT", "/api/dados", PushBody(base: base, data: data)) }
+    func ask<T: Decodable>(_ question: String, _ args: [String: JSONValue]) async throws -> T {
+        try await call("POST", "/api/app/perguntar", AskBody(question: question, args: args), timeout: 30)
+    }
 
-    func connect(_ keys: PluggyKeys) async throws { let _: Status = try await call("POST", "/api/pluggy", keys, timeout: 90) }
-    func disconnect() async throws { let _: Status = try await call("DELETE", "/api/pluggy") }
+    func notice(_ n: PendingNotice) async throws { let _: Done = try await call("POST", "/api/aviso", n) }
+
+    /// O que uma versão antiga do app guardou só aqui. O servidor junta com o que já tem.
+    func push(_ data: AppData, base: Int) async throws { let _: Done = try await call("PUT", "/api/dados", PushBody(base: base, data: data), timeout: 30) }
+
+    func connect(_ keys: PluggyKeys) async throws { let _: Done = try await call("POST", "/api/pluggy", keys, timeout: 90) }
+    func disconnect() async throws { let _: Done = try await call("DELETE", "/api/pluggy") }
     func sync() async throws -> Read { try await call("POST", "/api/sync", timeout: 90) }
-    func leave() async throws { let _: [String: String] = try await call("POST", "/api/sair") }
+    func leave() async throws { let _: Done = try await call("POST", "/api/sair") }
 
     private func call<T: Decodable>(_ method: String, _ path: String, _ body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) async throws -> T {
+        try decode(try await fetch(method, path, body, timeout: timeout))
+    }
+
+    private func decode<T: Decodable>(_ raw: Data) throws -> T {
+        do { return try JSON.decoder.decode(T.self, from: raw) } catch { throw Failure.format }
+    }
+
+    private func fresh(_ raw: Data) throws -> Fresh { Fresh(raw: raw, snapshot: try decode(raw)) }
+
+    private func fetch(_ method: String, _ path: String, _ body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) async throws -> Data {
         guard let url = URL(string: key.address + path) else { throw Failure.address }
         var r = URLRequest(url: url)
         r.httpMethod = method
         if let timeout { r.timeoutInterval = timeout }
         if !key.token.isEmpty { r.setValue("Bearer \(key.token)", forHTTPHeaderField: "Authorization") }
         r.setValue("1", forHTTPHeaderField: "X-Lastro")
-        let e = JSONEncoder(), d = JSONDecoder()
-        e.dateEncodingStrategy = .iso8601
-        d.dateDecodingStrategy = .iso8601
         if let body {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.httpBody = try e.encode(body)
+            r.httpBody = try JSON.encoder.encode(body)
         }
         let data: Data, code: Int
         do {
@@ -115,9 +151,9 @@ actor ServerClient {
         if code == 401 { throw Failure.signedOut }
         guard (200..<300).contains(code) else {
             // O servidor explica em português. Uma página de erro da hospedagem não.
-            if let p = try? d.decode(Problem.self, from: data) { throw Failure.refused(p.error) }
+            if let p = try? JSON.decoder.decode(Problem.self, from: data) { throw code == 400 ? Failure.invalid(p.error) : Failure.refused(p.error) }
             throw code >= 500 ? Failure.offline : Failure.format
         }
-        do { return try d.decode(T.self, from: data) } catch { throw Failure.format }
+        return data
     }
 }

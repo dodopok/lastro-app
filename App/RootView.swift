@@ -14,13 +14,16 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if store.data.settings.onboarded {
+            if store.waiting {
+                Waiting().transition(.opacity)
+            } else if store.data.settings.onboarded {
                 Tabs().transition(.opacity)
             } else {
                 Onboarding().transition(.opacity)
             }
         }
         .animation(.smooth(duration: 0.45), value: store.data.settings.onboarded)
+        .animation(.smooth(duration: 0.45), value: store.waiting)
         .environment(\.zoom, zoom)
         .fullScreenCover(item: Bindable(router).cover) { c in
             Group {
@@ -36,9 +39,7 @@ struct RootView: View {
             if mustLock, !lock.open || phase != .active { LockCover().transition(.opacity) }
         }
         .task(id: phase == .active && mustLock) { if phase == .active, mustLock { await lock.ask() } }
-        .onOpenURL { url in
-            do { incoming = IncomingFile(content: try AppStore.read(url)) } catch { store.say(error.localizedDescription) }
-        }
+        .onOpenURL { store.open($0, into: $incoming) }
         .incoming($incoming)
         #if DEBUG
         .task { DebugStart.apply(router, store) }
@@ -95,6 +96,33 @@ extension View {
     }
 }
 
+/// Já entrou, e a primeira leitura ainda está vindo.
+private struct Waiting: View {
+    @Environment(AppStore.self) private var store
+    @State private var entering = false
+
+    var body: some View {
+        ZStack {
+            Tone.petrol.ignoresSafeArea()
+            VStack(spacing: 20) {
+                BalanceStrip(values: [62, 50, 40, 27, 15].map { Money(cents: $0) }, days: 5, height: 96, grow: false).frame(width: 120)
+                Text(store.serverError == nil ? "Buscando suas contas…" : "Não consegui buscar suas contas").font(.display(22)).foregroundStyle(.white)
+                if let problem = store.serverError {
+                    Text(problem).font(.body(16)).foregroundStyle(Tone.onDark)
+                    if store.signedOut {
+                        Button("Entrar de novo") { entering = true }.buttonStyle(.big(.white, height: 50))
+                    } else {
+                        Button("Tentar de novo") { Task { await store.refresh() } }.buttonStyle(.big(.white, height: 50))
+                    }
+                }
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 40)
+        }
+        .sheet(isPresented: $entering) { WebEntry(address: store.server?.address ?? "") { entering = false }.presentationDetents([.large]) }
+    }
+}
+
 private struct LockCover: View {
     @Environment(Lock.self) private var lock
     @Environment(\.scenePhase) private var phase
@@ -119,6 +147,16 @@ struct IncomingFile: Identifiable {
     var content: AppStore.Incoming
 }
 
+extension AppStore {
+    /// O servidor diz o que há no arquivo, e aí a tela pergunta o que fazer.
+    func open(_ url: URL, into file: Binding<IncomingFile?>) {
+        say("Lendo o arquivo…")
+        Task {
+            do { file.wrappedValue = IncomingFile(content: try await look(at: url)) } catch { say(error.localizedDescription) }
+        }
+    }
+}
+
 /// Pergunta de onde é o arquivo antes de juntar aos dados.
 private struct IncomingFlow: ViewModifier {
     @Binding var file: IncomingFile?
@@ -127,27 +165,28 @@ private struct IncomingFlow: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog(title, isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), titleVisibility: .visible,
                                    presenting: file) { f in
-            switch f.content {
-            case .lastro(let d):
-                Button(store.data.settings.onboarded && !store.isDemo ? "Trocar tudo por este arquivo" : "Usar este arquivo", role: store.data.settings.onboarded && !store.isDemo ? .destructive : nil) {
-                    store.replace(with: d)
+            switch f.content.content.kind {
+            case .lastro:
+                Button(store.data.settings.onboarded ? "Trocar tudo por este arquivo" : "Usar este arquivo", role: store.data.settings.onboarded ? .destructive : nil) {
+                    Task { await store.replace(with: f.content) }
                 }
-            case .statement(let e, let balance, _):
-                Button("Minha conta") { store.add(e, balance: balance, cardId: nil) }
-                ForEach(store.data.cards) { c in Button("Cartão \(c.name)") { store.add(e, balance: nil, cardId: c.id) } }
+            case .extrato:
+                Button("Minha conta") { Task { await store.add(f.content, cardId: nil) } }
+                ForEach(store.data.cards) { c in Button("Cartão \(c.name)") { Task { await store.add(f.content, cardId: c.id) } } }
             }
             Button("Cancelar", role: .cancel) {}
         } message: { f in
-            switch f.content {
-            case .lastro(let d): Text("São \(d.transactions.count) lançamentos, \(d.bills.count) contas e \(d.incomes.count) entradas. O que está no app agora sai.")
-            case .statement(let e, _, _): Text("Achei \(e.count) lançamentos. O que já existe não entra de novo.")
+            let c = f.content.content
+            switch c.kind {
+            case .lastro: Text("São \(c.transactions) lançamentos, \(c.bills ?? 0) contas e \(c.incomes ?? 0) entradas. O que está no app e na web agora sai.")
+            case .extrato: Text("Achei \(c.transactions) lançamentos. O que já existe não entra de novo.")
             }
         }
     }
 
     private var title: String {
-        if case .statement(_, _, let name)? = file?.content { return "De onde é \(name)?" }
-        return "Arquivo do Lastro"
+        guard let f = file?.content, f.content.kind == .extrato else { return "Arquivo do Lastro" }
+        return "De onde é \(f.name)?"
     }
 }
 
@@ -158,7 +197,7 @@ extension View {
     func importer(_ shown: Binding<Bool>, into file: Binding<IncomingFile?>, store: AppStore) -> some View {
         fileImporter(isPresented: shown, allowedContentTypes: [.json, .commaSeparatedText, .plainText, .data]) { r in
             guard case .success(let url) = r else { return }
-            do { file.wrappedValue = IncomingFile(content: try AppStore.read(url)) } catch { store.say(error.localizedDescription) }
+            store.open(url, into: file)
         }
     }
 }

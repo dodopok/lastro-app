@@ -3,7 +3,8 @@ import LastroKit
 import Observation
 import SwiftUI
 
-/// Os dados do app e tudo que muda neles.
+/// O que o app mostra: a última leitura do servidor, com as mudanças que ainda estão indo para lá.
+/// Quem guarda os dados e faz as contas é o servidor. Aqui nada é calculado.
 @MainActor
 @Observable
 final class AppStore {
@@ -15,105 +16,243 @@ final class AppStore {
         var canUndo: Bool
     }
 
-    private(set) var data: AppData
+    private(set) var data = AppData()
     private(set) var engine: Engine
     private(set) var toast: Toast?
     private(set) var syncing = false
     private(set) var syncError: String?
-    private(set) var hasKeys: Bool
-    /// A versão web, quando está ligada. Aí é o servidor que lê o Meu Pluggy.
+    /// O Meu Pluggy está ligado no servidor.
+    private(set) var hasKeys = false
     private(set) var server: ServerKey?
     private(set) var serverError: String?
-    /// Dados inventados, para conhecer o app.
+    private(set) var signedOut = false
+    /// Já chegou alguma leitura do servidor.
+    private(set) var hasReading = false
+    /// A última vez que o servidor confirmou o que está na tela.
+    private(set) var readAt: Date?
+    /// Avisos do banco guardados aqui, esperando a internet.
+    private(set) var pendingNotices: [PendingNotice] = []
+    /// Dados inventados, para conhecer o app. Nada é gravado nem enviado.
     private(set) var isDemo: Bool
 
     /// Modo de fotos das telas: nada é gravado nem enviado.
     let frozen: Bool
-    private let fixedDay: Day?
     private var locked = false
-    private var undoData: AppData?
+    private var ledger = Ledger(AppData())
+    private var reading: Reading
+    private var mark: String?
+    /// O passo que o Desfazer volta, e o que a tela mostrava antes dele.
+    private var undoing: (step: Int?, before: AppData)?
+    private var answers: [Int: CheckedContinuation<ChangeAnswer, Error>] = [:]
+    /// Conta os envios, para não pôr na tela uma leitura pedida antes de uma mudança.
+    private var moves = 0
     private var version = 0
     private var saving: Task<Void, Never>?
     private var toastTimer: Task<Void, Never>?
-    private var exchanging: Task<Void, Never>?
-    private var pushTimer: Task<Void, Never>?
+    private var refreshing: Task<Void, Never>?
+    private var pumping: Task<Void, Never>?
+    private var delivering: Task<Void, Never>?
+    private var refusedNotices: Set<String> = []
+    private let box = NoticeBox(folder: Vault.folder.appendingPathComponent("avisos", isDirectory: true))
 
     private init() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = ProcessInfo.processInfo.arguments, blank = Engine(blank: Day(date: Date()))
         frozen = args.contains("-fotos")
-        fixedDay = args.firstIndex(of: "-dia").flatMap { args.indices.contains($0 + 1) ? Day(iso: args[$0 + 1]) : nil }
-        let today = fixedDay ?? Day(date: Date())
-        var d = AppData()
-        if frozen {
-            if !args.contains("-novo") { d = DemoData.make(today: today) }
-            isDemo = false
-            hasKeys = false
-        } else {
-            switch Vault.load() {
-            case .fresh: break
-            case .data(let saved): d = saved
-            case .locked: locked = true
-            }
-            isDemo = UserDefaults.standard.bool(forKey: "exemplo")
-            let web = Keychain.server()
-            server = web
-            hasKeys = Self.banksOn(web)
-        }
-        data = d
-        engine = Engine(d, today: today)
+        engine = blank
+        reading = blank.reading
+        isDemo = frozen ? !args.contains("-novo") : UserDefaults.standard.bool(forKey: "exemplo")
+        if isDemo {
+            loadExample()
+            if !frozen { Vault.deleteOld() }
+        } else if !frozen { load() }
     }
 
-    var today: Day { engine.today }
+    /// Hoje de verdade. No exemplo, o dia do exemplo.
+    var today: Day { isDemo || frozen ? engine.today : Day(date: Date()) }
+    /// Entrou no servidor, mas a primeira leitura ainda não chegou.
+    var waiting: Bool { server != nil && !hasReading && !isDemo }
+    /// O que está na tela pode ter mudado, porque o servidor não respondeu.
+    var isStale: Bool { server != nil && hasReading && serverError != nil }
 
-    // MARK: Mudar
+    // MARK: Guardar e abrir
 
-    /// Muda os dados, refaz as contas e grava. Com texto, mostra o aviso com Desfazer.
-    func change(_ message: String? = nil, undo: Bool = true, _ body: (inout AppData) -> Void) {
-        guard reloadIfLocked() else { return }
-        let before = data
-        var d = data
-        body(&d)
-        guard d != before || message != nil else { return }
-        undoData = undo && message != nil ? before : nil
-        withAnimation(Motion.card) { set(d) }
-        if let message { say(message, canUndo: undoData != nil) }
+    private func load() {
+        server = Keychain.server()
+        switch Vault.load() {
+        case .fresh: locked = false
+        case .locked: locked = true
+        case .reading(let s):
+            locked = false
+            // Sem a entrada no servidor, a leitura não tem dono.
+            guard server != nil else { break }
+            put(s)
+            readAt = UserDefaults.standard.object(forKey: "servidor-contato") as? Date
+        }
+        pendingNotices = box.waiting
     }
 
-    /// `remote` é o que já veio do servidor e não precisa voltar para lá.
-    private func set(_ d: AppData, remote: Bool = false) {
-        data = d
-        engine = Engine(d, today: fixedDay ?? Day(date: Date()))
-        guard !frozen else { return }
-        if server != nil, !remote {
-            unsent = true
-            pushSoon()
-        }
+    private func loadExample() {
+        guard let url = Bundle.main.url(forResource: "exemplo", withExtension: "json"), let raw = try? Data(contentsOf: url), let s = try? Snapshot.decode(raw) else { return }
+        put(s)
+    }
+
+    /// Logo depois de reiniciar o iPhone o arquivo ainda está fechado. Tenta de novo antes de mexer.
+    @discardableResult
+    func reloadIfLocked() -> Bool {
+        if locked { load() }
+        return !locked
+    }
+
+    private func put(_ s: Snapshot) {
+        ledger.replace(s.data)
+        reading = s.view
+        mark = s.mark
+        hasReading = true
+        hasKeys = s.banks.on
+        syncError = s.banks.error
+        show()
+    }
+
+    private func show() {
+        data = ledger.shown
+        engine = Engine(data, reading: reading)
+    }
+
+    /// Põe na tela e guarda, para abrir sem internet.
+    private func adopt(_ f: ServerClient.Fresh) {
+        withAnimation(Motion.card) { put(f.snapshot) }
+        contact()
         version += 1
         let v = version, before = saving
         saving = Task {
             await before?.value
-            do { try await Vault.shared.save(d, version: v) } catch {
-                say("Não consegui gravar. Veja se o iPhone tem espaço livre.")
+            do {
+                try await Vault.shared.save(f.raw, version: v)
+                // As versões antigas do app guardavam os dados neste arquivo. Agora eles moram no servidor.
+                if !UserDefaults.standard.bool(forKey: "servidor-falta-mandar") { Vault.deleteOld() }
+            } catch {
+                say("Não consegui guardar a leitura. Veja se o iPhone tem espaço livre.")
             }
         }
         Notifier.plan(engine)
-        Notifier.checkNow(engine)
+        Notifier.tell(engine)
     }
 
-    /// Espera a gravação terminar. Os atalhos rodam com o app fechado e podem ser cortados logo depois.
-    func flush() async {
-        await saving?.value
-        pushTimer?.cancel()
-        await exchange()
+    private func contact() {
+        readAt = Date()
+        serverError = nil
+        signedOut = false
+        UserDefaults.standard.set(readAt, forKey: "servidor-contato")
+    }
+
+    private func failed(_ error: Error) {
+        serverError = error.localizedDescription
+        signedOut = (error as? ServerClient.Failure) == .signedOut
+    }
+
+    // MARK: Mudar
+
+    /// Mostra a mudança na hora e manda para o servidor, que devolve as contas novas. Com texto, mostra o aviso com Desfazer.
+    /// `body` pode rodar mais de uma vez, então precisa dar sempre o mesmo resultado: nada de criar id lá dentro.
+    func change(_ message: String? = nil, undo: Bool = true, action: Action? = nil, _ body: @escaping (inout AppData) -> Void = { _ in }) {
+        guard reloadIfLocked() else { return }
+        let before = data
+        var d = data
+        body(&d)
+        guard d != before || action != nil else {
+            if let message { say(message) }
+            return
+        }
+        if isDemo || frozen {
+            guard d != before else { return say("No exemplo, isso não muda nada.") }
+            ledger.replace(d)
+            undoing = undo && message != nil ? (nil, before) : nil
+        } else {
+            guard server != nil else { return say("Entre na versão web primeiro.") }
+            let id = ledger.add(action: action, alone: message != nil, body)
+            undoing = undo && message != nil ? (id, before) : nil
+        }
+        withAnimation(Motion.card) {
+            data = d
+            engine = engine.with(d)
+        }
+        if let message { say(message, canUndo: undoing != nil) }
+        pump()
+    }
+
+    /// Uma ação que só faz sentido depois da resposta.
+    private func perform(_ action: Action) async throws -> (answer: ChangeAnswer, step: Int) {
+        guard !isDemo, !frozen, reloadIfLocked() else { throw ServerClient.Failure.example }
+        guard server != nil else { throw ServerClient.Failure.signedOut }
+        let id = ledger.add(action: action) { _ in }
+        let answer = try await withCheckedThrowingContinuation { c in
+            answers[id] = c
+            pump()
+        }
+        return (answer, id)
     }
 
     func undo() {
-        guard let u = undoData else { return }
-        undoData = nil
+        guard let u = undoing else { return }
+        undoing = nil
         withAnimation(Motion.card) {
-            set(u)
             toast = nil
+            if let id = u.step { ledger.undo(id, showing: u.before) } else { ledger.replace(u.before) }
+            show()
         }
+        pump()
+    }
+
+    /// Manda o que está na fila, um pedido por vez.
+    private func pump() {
+        guard pumping == nil, !isDemo, !frozen, !ledger.steps.isEmpty, let server else { return }
+        pumping = Task {
+            let ok = await send(to: server)
+            pumping = nil
+            if ok { pump() } else { Task { await refresh() } }
+        }
+    }
+
+    private func send(to key: ServerKey) async -> Bool {
+        let client = ServerClient(key)
+        do {
+            while let r = try ledger.next() {
+                moves += 1
+                let (change, fresh) = try await client.send(r)
+                moves += 1
+                guard server == key else { return true }
+                ledger.accept(r.ids, data: fresh.snapshot.data, before: change.before, after: change.rev)
+                adopt(fresh)
+                for id in r.ids { answers.removeValue(forKey: id)?.resume(returning: change) }
+            }
+            return true
+        } catch {
+            moves += 1
+            guard server == key else { return true }
+            let asked = !answers.isEmpty
+            dropAll(error)
+            withAnimation(Motion.card) { show() }
+            if case ServerClient.Failure.invalid = error {} else { failed(error) }
+            // Quem está esperando a resposta mostra o erro no lugar certo.
+            if !asked { say(Self.lost(error)) }
+            return false
+        }
+    }
+
+    private static func lost(_ error: Error) -> String {
+        switch error as? ServerClient.Failure {
+        case .offline: "Sem internet agora, então a mudança não foi gravada."
+        case .signedOut: "A mudança não foi gravada. Entre de novo na versão web."
+        default: error.localizedDescription
+        }
+    }
+
+    private func dropAll(_ error: Error) {
+        ledger.drop()
+        undoing = nil
+        let waiting = answers.values
+        answers = [:]
+        for c in waiting { c.resume(throwing: error) }
     }
 
     func say(_ text: String, canUndo: Bool = false) {
@@ -124,39 +263,107 @@ final class AppStore {
             try? await Task.sleep(for: .seconds(canUndo ? 5 : 3.2))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.card) { toast = nil }
-            undoData = nil
+            undoing = nil
         }
     }
 
-    /// Logo depois de reiniciar o iPhone o arquivo ainda está fechado. Tenta de novo antes de mexer.
-    @discardableResult
-    func reloadIfLocked() -> Bool {
-        guard locked else { return true }
-        switch Vault.load() {
-        case .locked: return false
-        case .fresh: locked = false
-        case .data(let d):
-            locked = false
-            data = d
-            engine = Engine(d, today: fixedDay ?? Day(date: Date()))
+    // MARK: Ler
+
+    /// Traz a leitura mais nova. Uma por vez.
+    func refresh() async {
+        while let running = refreshing { await running.value }
+        guard let server, !frozen, !isDemo, reloadIfLocked() else { return }
+        let t = Task {
+            await read(from: server)
+            refreshing = nil
         }
-        server = Keychain.server()
-        hasKeys = Self.banksOn(server)
-        return true
+        refreshing = t
+        await t.value
     }
 
-    /// Chamado quando o app volta: o dia pode ter virado.
+    private func read(from key: ServerKey) async {
+        let client = ServerClient(key)
+        do {
+            try await sendOldFile(client)
+            await deliverNotices()
+            for _ in 0..<4 {
+                await settle()
+                let n = moves, answer = try await client.reading(mark: hasReading ? mark : nil)
+                guard server == key else { return }
+                // Uma mudança saiu durante a conversa: esta leitura já nasceu velha.
+                guard n == moves else { continue }
+                switch answer {
+                case .same(let banks):
+                    hasKeys = banks.on
+                    syncError = banks.error
+                    contact()
+                case .new(let f): adopt(f)
+                }
+                return
+            }
+        } catch {
+            guard server == key else { return }
+            failed(error)
+        }
+    }
+
+    /// Chamado quando o app volta: o dia pode ter virado e os outros aparelhos podem ter mudado algo.
     func wake() {
+        guard !frozen, !isDemo, reloadIfLocked() else { return }
+        Task { await refresh() }
+    }
+
+    /// Espera o que está indo para o servidor.
+    private func settle() async { while let p = pumping { await p.value } }
+
+    /// Os atalhos rodam com o app fechado e podem ser cortados logo depois.
+    func flush() async {
+        await settle()
+        await deliverNotices()
+        await saving?.value
+    }
+
+    // MARK: Avisos do banco
+
+    enum Delivery { case sent, kept, refused }
+
+    /// Guarda o aviso antes de tentar mandar. Sem internet, ele fica aqui e vai depois, com a hora em que chegou.
+    func note(_ n: PendingNotice) async throws -> Delivery {
         reloadIfLocked()
-        let now = fixedDay ?? Day(date: Date())
-        if now != engine.today { engine = Engine(data, today: now) }
-        guard !frozen else { return }
-        if server != nil { Task { await exchange() } }
-        guard data.settings.onboarded else { return }
-        Notifier.plan(engine)
-        if server == nil, hasKeys, data.settings.lastSync.map({ Date().timeIntervalSince($0) > 3 * 3600 }) ?? true {
-            Task { await sync() }
+        try box.put(n)
+        pendingNotices = box.waiting
+        await refresh()
+        if refusedNotices.remove(n.id) != nil { return .refused }
+        return pendingNotices.contains { $0.id == n.id } ? .kept : .sent
+    }
+
+    private func deliverNotices() async {
+        while let running = delivering { await running.value }
+        guard let server, !frozen, !isDemo else { return }
+        let t = Task {
+            await deliver(ServerClient(server))
+            delivering = nil
         }
+        delivering = t
+        await t.value
+    }
+
+    private func deliver(_ client: ServerClient) async {
+        sending: for n in box.waiting {
+            do {
+                try await client.notice(n)
+                box.remove(n.id)
+            } catch ServerClient.Failure.invalid {
+                // Não é um valor nem um aviso que dê para ler. Mandar de novo daria no mesmo.
+                refusedNotices.insert(n.id)
+                box.remove(n.id)
+            } catch ServerClient.Failure.offline {
+                break sending
+            } catch ServerClient.Failure.signedOut {
+                break sending
+            } catch {}
+        }
+        pendingNotices = box.waiting
     }
 
     // MARK: Nomes
@@ -167,121 +374,105 @@ final class AppStore {
     func card(_ id: String?) -> Card? { data.cards.first { $0.id == id } }
     var anchor: Income? { income(data.settings.anchorIncomeId) ?? data.incomes.first }
 
-    // MARK: Avisos do iPhone
-
-    @discardableResult
-    func register(notice text: String, at date: Date = Date()) -> Tx? {
-        var t: Tx?
-        change(undo: false) { t = $0.register(notice: text, at: date) }
-        return t
-    }
-
-    @discardableResult
-    func register(applePay amount: Money, merchant: String, card: String?) -> Tx? {
-        var t: Tx?
-        change(undo: false) { t = $0.register(applePay: amount, merchant: merchant, card: card, at: Date()) }
-        return t
-    }
-
     // MARK: Limites
 
     /// Limite escolhido no meio do mês só passa a valer no próximo, para não começar estourado.
-    func setLimits(_ body: (inout [String: Money]) -> Void) {
+    func setLimits(_ body: @escaping (inout [String: Money]) -> Void) {
+        let had = engine.limitsActive, start = engine.next.start
         change {
-            let had = engine.limitsActive
             body(&$0.limits)
-            if !had, $0.settings.limitsFrom == nil { $0.settings.limitsFrom = engine.next.start }
+            if !had, $0.settings.limitsFrom == nil { $0.settings.limitsFrom = start }
         }
     }
 
     func setLimit(_ c: Cat, _ m: Money) { setLimits { $0[c.rawValue] = m } }
 
-    func suggested(_ factor: Double) -> [String: Money] {
-        Dictionary(uniqueKeysWithValues: Cat.flexible.map { c in
-            (c.rawValue, Money(cents: Int((Double(engine.average(c).cents) * factor / 5_000).rounded()) * 5_000))
-        })
+    // MARK: Perguntas ao servidor
+
+    private func client() throws -> ServerClient {
+        guard !isDemo, !frozen else { throw ServerClient.Failure.example }
+        guard let server else { throw ServerClient.Failure.signedOut }
+        return ServerClient(server)
+    }
+
+    func canBuy(_ amount: Money, times: Int) async throws -> Engine.Purchase? {
+        engine.purchase(try await client().ask("comprar", ["amount": .int(amount.cents), "times": .int(times)]))
+    }
+
+    /// O que já está anotado e pode ser este mesmo recebimento.
+    func noted(incomeId: String?, amount: Money, day: Day) async throws -> NotedAnswer.Noted? {
+        let a: NotedAnswer = try await client().ask("recebi", ["incomeId": incomeId.map { .string($0) } ?? .null, "amount": .int(amount.cents), "day": .string(day.iso)])
+        return a.noted
+    }
+
+    func read(notice text: String) async throws -> NoticeAnswer.Notice? {
+        let a: NoticeAnswer = try await client().ask("aviso", ["text": .string(text)])
+        return a.notice
+    }
+
+    func read(items text: String, month: String) async throws -> [Bill.Item] {
+        let a: ItemsAnswer = try await client().ask("compras", ["text": .string(text), "month": .string(month)])
+        return a.items
     }
 
     // MARK: Começar, importar, exportar
 
     func useDemo() {
         setDemo(true)
-        change(undo: false) { $0 = DemoData.make(today: Day(date: Date())) }
+        loadExample()
     }
 
-    /// Troca tudo pelos dados de um arquivo do Lastro.
-    func replace(with d: AppData) {
-        setDemo(false)
-        change(undo: false) { $0 = d }
-    }
-
-    /// Apaga deste iPhone. O que está na versão web continua lá.
-    func eraseAll() {
-        forgetServer()
-        Keychain.delete()
-        hasKeys = false
-        syncError = nil
-        for k in ["exemplo", "avisados"] { UserDefaults.standard.removeObject(forKey: k) }
-        isDemo = false
-        change(undo: false) { $0 = AppData() }
-    }
-
-    enum Incoming {
-        case lastro(AppData)
-        case statement([BankEntry], balance: Money?, name: String)
+    /// Um arquivo que a pessoa escolheu, com o que há dentro. Nada muda ainda.
+    struct Incoming: Sendable {
+        var name: String
+        var text: String
+        var content: FileAnswer
     }
 
     enum ImportError: LocalizedError {
-        case unreadable, empty
-        var errorDescription: String? {
-            switch self {
-            case .unreadable: "Não consegui abrir esse arquivo."
-            case .empty: "Não achei lançamentos nesse arquivo. Aceito o arquivo do Lastro, OFX e CSV."
-            }
-        }
+        case unreadable
+        var errorDescription: String? { "Não consegui abrir esse arquivo." }
     }
 
-    /// Lê um arquivo sem mudar nada ainda.
-    nonisolated static func read(_ url: URL) throws -> Incoming {
+    func look(at url: URL) async throws -> Incoming {
+        let text = try await Task.detached { try Self.text(of: url) }.value
+        return Incoming(name: url.deletingPathExtension().lastPathComponent, text: text, content: try await client().ask("arquivo", ["text": .string(text)]))
+    }
+
+    nonisolated private static func text(of url: URL) throws -> String {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let raw = try? Data(contentsOf: url) else { throw ImportError.unreadable }
-        // `{}` e outros JSON abrem como dados vazios, então exige algo dentro.
-        if let d = try? AppData.decode(raw), !d.transactions.isEmpty || !d.bills.isEmpty || !d.incomes.isEmpty { return .lastro(d) }
-        guard let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) else { throw ImportError.unreadable }
-        let isOFX = text.contains("<STMTTRN>")
-        let entries = isOFX ? OFX.parse(text) : CSVStatement.parse(text)
-        guard !entries.isEmpty else { throw ImportError.empty }
-        return .statement(entries, balance: isOFX ? OFX.balance(text) : nil, name: url.deletingPathExtension().lastPathComponent)
+        guard let raw = try? Data(contentsOf: url), let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) else { throw ImportError.unreadable }
+        return text
+    }
+
+    /// Troca tudo pelos dados de um arquivo do Lastro. `start` volta para o passo a passo do começo.
+    func replace(with f: Incoming, start: Bool = false) async -> Bool {
+        do {
+            _ = try await perform(.replace(text: f.text, start: start))
+            say("\(f.content.transactions) lançamentos no lugar")
+            return true
+        } catch {
+            say(Self.lost(error))
+            return false
+        }
     }
 
     /// Junta um extrato ou uma fatura ao que já existe.
-    func add(_ entries: [BankEntry], balance: Money?, cardId: String?) {
-        let toCard = cardId != nil
-        // Fatura costuma trazer a compra com valor positivo.
-        let flip = toCard && entries.filter { $0.amount.cents > 0 }.count > entries.count / 2
-        let ready = entries.map { e in
-            var e = e
-            e.cardId = cardId
-            if flip { e.amount = -e.amount }
-            return e
+    func add(_ f: Incoming, cardId: String?) async -> Bool {
+        let before = data
+        do {
+            let r = try await perform(.statement(text: f.text, cardId: cardId)), n = r.answer.result?.added ?? 0
+            undoing = (r.step, before)
+            say(n == 0 ? "Nada novo nesse arquivo" : n == 1 ? "1 lançamento novo" : "\(n) lançamentos novos", canUndo: true)
+            return true
+        } catch {
+            say(Self.lost(error))
+            return false
         }
-        var r = IngestResult()
-        var d = data
-        r = d.ingest(ready)
-        if let balance, !toCard {
-            let last = entries.map(\.day).max() ?? today
-            // Saldo de arquivo só vale enquanto não há banco ligado.
-            d.accounts.removeAll { $0.itemId == nil && $0.kind == .conta }
-            if !d.accounts.contains(where: { $0.kind == .conta }) {
-                d.accounts.append(BankAccount(id: "arquivo", name: "Conta", kind: .conta, balance: balance, balanceAt: last.date(hour: 23)))
-            }
-        }
-        let text = r.added == 0 ? "Nada novo nesse arquivo" : r.added == 1 ? "1 lançamento novo" : "\(r.added) lançamentos novos"
-        change(text) { $0 = d }
     }
 
-    /// Arquivo com tudo, para guardar ou levar a outro iPhone.
+    /// Arquivo com tudo, para guardar uma cópia.
     func export() throws -> URL {
         let url = URL.temporaryDirectory.appending(path: "Lastro \(today.iso).json")
         try data.encoded(pretty: true).write(to: url, options: .atomic)
@@ -290,233 +481,149 @@ final class AppStore {
 
     // MARK: Meu Pluggy
 
-    /// Testa os códigos antes de guardar.
+    /// O servidor testa os códigos antes de guardar.
     func connect(_ keys: PluggyKeys) async throws {
-        if let server {
-            try await ServerClient(server).connect(keys)
-            banks(true)
-            await exchange()
-            return
-        }
-        let client = PluggyClient(keys)
-        for id in keys.items { _ = try await client.item(id) }
-        Keychain.write(keys)
-        hasKeys = true
-        await sync(manual: true)
+        try await client().connect(keys)
+        await refresh()
     }
 
     func disconnect() {
-        if let server {
-            Task {
-                do {
-                    try await ServerClient(server).disconnect()
-                    banks(false)
-                    await exchange()
-                    say("Meu Pluggy desligado")
-                } catch { say(error.localizedDescription) }
-            }
-            return
+        Task {
+            do {
+                try await client().disconnect()
+                await refresh()
+                say("Meu Pluggy desligado")
+            } catch { say(error.localizedDescription) }
         }
-        Keychain.delete()
-        hasKeys = false
-        syncError = nil
-        change("Meu Pluggy desligado", undo: false) {
-            $0.items = []
-            for i in $0.accounts.indices { $0.accounts[i].itemId = nil }
-        }
-    }
-
-    /// Cartões que o Meu Pluggy trouxe e que ainda não têm dono no app.
-    var unlinkedCards: [BankAccount] {
-        data.accounts.filter { a in a.kind == .cartao && !data.cards.contains { $0.accountId == a.id } }
     }
 
     func link(_ account: BankAccount, to cardId: String?) {
+        let new = Card(name: account.name, closingDay: account.closingDay, dueDay: account.dueDay, accountId: account.id)
         change("Cartão ligado", undo: false) { d in
             if let i = d.cards.firstIndex(where: { $0.id == cardId }) {
                 d.cards[i].accountId = account.id
                 d.cards[i].closingDay = account.closingDay ?? d.cards[i].closingDay
                 d.cards[i].dueDay = account.dueDay ?? d.cards[i].dueDay
             } else {
-                d.cards.append(Card(name: account.name, closingDay: account.closingDay, dueDay: account.dueDay, accountId: account.id))
+                d.cards.append(new)
             }
         }
-        Task { await sync(manual: true) }
+        Task {
+            await settle()
+            await sync(manual: true)
+        }
     }
 
+    /// Com `manual`, o servidor vai aos bancos agora. Sem, só traz o que ele já tem.
     func sync(manual: Bool = false) async {
-        guard !syncing, !frozen, reloadIfLocked() else { return }
-        if server != nil { return await syncThroughServer(manual: manual) }
-        guard let keys = Keychain.read() else { return }
-        syncing = true
-        syncError = nil
-        defer { syncing = false }
-        let client = PluggyClient(keys)
-
-        var items: [BankItem] = [], accounts: [BankAccount] = [], failure: Error?
-        for id in keys.items {
-            do {
-                let item = try await client.item(id).bankItem
-                let read = item.updatedAt ?? Date()
-                accounts += try await client.accounts(item: id).map { $0.bankAccount(itemId: id, at: read) }
-                items.append(item)
-            } catch { failure = error }
-        }
-        guard !items.isEmpty else {
-            syncError = failure?.localizedDescription ?? "Nenhum banco respondeu."
-            if manual, let syncError { say(syncError) }
+        guard !syncing, !frozen, !isDemo, reloadIfLocked(), let server else { return }
+        guard manual, hasKeys else {
+            await refresh()
+            if manual, let serverError { say(serverError) }
             return
         }
-        change(undo: false) { Self.merge(items, accounts, into: &$0) }
-
-        var entries: [BankEntry] = []
-        for a in accounts {
-            let card = data.cards.first { $0.accountId == a.id }
-            if a.kind == .cartao, card == nil { continue }
-            let last = data.transactions.filter { $0.accountId == a.id && $0.source == .banco }.map(\.day).max()
-            // Volta dez dias porque banco às vezes lança com atraso.
-            let from = last?.adding(days: -10) ?? today.adding(days: -100)
-            do {
-                entries += try await client.transactions(account: a.id, from: from).compactMap { $0.entry(accountId: a.id, cardId: card?.id) }
-            } catch { failure = error }
-        }
-        var result = IngestResult()
-        change(undo: false) { d in
-            result = d.ingest(entries)
-            if failure == nil { d.settings.lastSync = Date() }
-        }
-        syncError = failure?.localizedDescription
-        if manual { tell(added: result.added) }
-    }
-
-    private func tell(added: Int) {
-        if let syncError { say(syncError) } else {
-            say(added == 0 ? "Tudo em dia. Nada novo nos bancos" : added == 1 ? "1 lançamento novo" : "\(added) lançamentos novos")
+        syncing = true
+        defer { syncing = false }
+        do {
+            let r = try await ServerClient(server).sync().result
+            await refresh()
+            say(r.error ?? (r.added == 0 ? "Tudo em dia. Nada novo nos bancos" : r.added == 1 ? "1 lançamento novo" : "\(r.added) lançamentos novos"))
+        } catch {
+            if (error as? ServerClient.Failure) == .offline || (error as? ServerClient.Failure) == .signedOut { failed(error) } else { syncError = error.localizedDescription }
+            say(error.localizedDescription)
         }
     }
 
-    static func merge(_ items: [BankItem], _ accounts: [BankAccount], into d: inout AppData) {
-        for i in items {
-            if let k = d.items.firstIndex(where: { $0.id == i.id }) { d.items[k] = i } else { d.items.append(i) }
-        }
-        // O saldo do arquivo de início dá lugar ao do banco.
-        if accounts.contains(where: { $0.kind == .conta }) { d.accounts.removeAll { $0.itemId == nil && $0.kind == .conta } }
-        for a in accounts {
-            if let k = d.accounts.firstIndex(where: { $0.id == a.id }) { d.accounts[k] = a } else { d.accounts.append(a) }
-            guard a.kind == .cartao else { continue }
-            if let c = d.cards.firstIndex(where: { $0.accountId == a.id }) {
-                d.cards[c].closingDay = a.closingDay ?? d.cards[c].closingDay
-                d.cards[c].dueDay = a.dueDay ?? d.cards[c].dueDay
-            } else {
-                // Liga sozinho só quando um único cartão tem esse nome.
-                let same = d.cards.indices.filter { d.cards[$0].accountId == nil && Norm.matches(a.name, [d.cards[$0].name]) }
-                if same.count == 1 {
-                    d.cards[same[0]].accountId = a.id
-                    d.cards[same[0]].closingDay = a.closingDay ?? d.cards[same[0]].closingDay
-                    d.cards[same[0]].dueDay = a.dueDay ?? d.cards[same[0]].dueDay
-                }
-            }
-        }
-    }
-
-    // MARK: Versão web
+    // MARK: Entrar e sair
 
     enum Entry {
         case done
-        /// Os dois lados têm dados. A pessoa escolhe qual fica.
-        case choose(web: AppData, rev: Int, key: ServerKey)
+        /// Este iPhone tem dados de uma versão antiga do app, e a web também tem. A pessoa escolhe qual fica.
+        case choose(web: Int, mine: Int, key: ServerKey)
     }
 
-    /// Número da última versão que este iPhone e o servidor tinham em comum.
-    private var rev: Int {
-        get { UserDefaults.standard.integer(forKey: "servidor-versao") }
-        set { UserDefaults.standard.set(newValue, forKey: "servidor-versao") }
-    }
-
-    /// Há mudança deste iPhone que o servidor ainda não tem.
-    private var unsent: Bool {
-        get { UserDefaults.standard.bool(forKey: "servidor-falta-mandar") }
-        set { UserDefaults.standard.set(newValue, forKey: "servidor-falta-mandar") }
-    }
-
-    private static func banksOn(_ server: ServerKey?) -> Bool {
-        server == nil ? Keychain.read() != nil : UserDefaults.standard.bool(forKey: "servidor-bancos")
-    }
-
-    private func banks(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "servidor-bancos")
-        hasKeys = on
-        if !on { syncError = nil }
-    }
-
-    private var isBlank: Bool { isDemo || (data.transactions.isEmpty && data.bills.isEmpty && data.incomes.isEmpty) }
-
-    /// Entra na versão web. Depois disso os dois lados andam juntos.
     func enterServer(_ address: String, password: String) async throws -> Entry {
         guard reloadIfLocked() else { throw ServerClient.Failure.offline }
         let key = try await ServerClient.enter(address, password: password, device: "iPhone")
         // A entrada venceu e a pessoa voltou para o mesmo lugar: continua de onde parou.
-        if let server, server.address == key.address, rev > 0, try await ServerClient(key).status().rev >= rev {
+        if let server, server.address == key.address {
             keep(key)
-            await exchange()
+            await refresh()
+            if !hasReading, let serverError { throw ServerClient.Failure.refused(serverError) }
             return .done
         }
-        let web = try await ServerClient(key).pull(since: 0)
-        if let d = web.data, !d.transactions.isEmpty || !d.bills.isEmpty || !d.incomes.isEmpty {
-            guard isBlank else { return .choose(web: d, rev: web.rev, key: key) }
-            await take(d, rev: web.rev, key: key)
-        } else {
-            await send(rev: web.rev, key: key)
+        if server == nil, !isDemo, let old = Vault.old(), !old.isBlank {
+            guard case .new(let web) = try await ServerClient(key).reading(mark: nil) else { throw ServerClient.Failure.format }
+            guard web.snapshot.data.isBlank else { return .choose(web: web.snapshot.data.transactions.count, mine: old.transactions.count, key: key) }
+            try await sendMine(key)
+            return .done
         }
+        try await take(key)
         return .done
     }
 
-    /// Fica com os dados da versão web.
-    func take(_ d: AppData, rev new: Int, key: ServerKey) async {
-        forgetServer()
+    /// Fica com os dados do servidor.
+    func take(_ key: ServerKey) async throws {
+        guard case .new(let web) = try await ServerClient(key).reading(mark: nil) else { throw ServerClient.Failure.format }
+        forget()
         setDemo(false)
         keep(key)
-        await adopt(d, rev: new)
-        await moveBanks()
+        adopt(web)
+        await moveBanks(key)
+        await deliverNotices()
+        await refresh()
     }
 
-    /// Manda os dados deste iPhone para a versão web, no lugar dos que estão lá.
-    func send(rev base: Int, key: ServerKey) async {
-        forgetServer()
-        if isDemo {
-            setDemo(false)
-            withAnimation(Motion.card) { set(AppData()) }
-        }
-        keep(key)
-        rev = base
-        unsent = true
-        await exchange()
-        await moveBanks()
+    /// Manda os dados que uma versão antiga do app guardou aqui, no lugar dos que estão lá.
+    func sendMine(_ key: ServerKey) async throws {
+        guard let old = Vault.old() else { return try await take(key) }
+        let client = ServerClient(key)
+        guard case .new(let web) = try await client.reading(mark: nil) else { throw ServerClient.Failure.format }
+        try await client.push(old, base: web.snapshot.rev)
+        try await take(key)
     }
 
     /// Desistiu na hora de escolher.
     func giveUp(_ key: ServerKey) { Task { try? await ServerClient(key).leave() } }
 
-    /// Volta a usar só neste iPhone. Os dados ficam nos dois lados.
+    /// Sai deste iPhone. Os dados continuam no servidor, e um aviso que ainda não foi mandado espera a próxima entrada.
     func leaveServer() {
-        guard let server else { return }
-        Task { try? await ServerClient(server).leave() }
-        forgetServer()
-        hasKeys = Self.banksOn(nil)
+        if let server { Task { try? await ServerClient(server).leave() } }
+        forget()
+        setDemo(false)
+        for k in ["avisados"] { UserDefaults.standard.removeObject(forKey: k) }
+        Notifier.clear()
     }
 
     private func keep(_ key: ServerKey) {
         Keychain.write(key, .server)
         server = key
         serverError = nil
+        signedOut = false
     }
 
-    private func forgetServer() {
-        pushTimer?.cancel()
+    private func forget() {
         Keychain.delete(.server)
         server = nil
         serverError = nil
-        for k in ["servidor-versao", "servidor-falta-mandar", "servidor-bancos"] { UserDefaults.standard.removeObject(forKey: k) }
+        signedOut = false
+        hasKeys = false
+        syncError = nil
+        readAt = nil
+        mark = nil
+        hasReading = false
+        dropAll(CancellationError())
+        let blank = Engine(blank: Day(date: Date()))
+        ledger = Ledger(AppData())
+        reading = blank.reading
+        withAnimation(Motion.card) { show() }
+        version += 1
+        let v = version, before = saving
+        saving = Task {
+            await before?.value
+            await Vault.shared.erase(version: v)
+        }
+        for k in ["servidor-contato", "servidor-versao", "servidor-falta-mandar", "servidor-bancos"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 
     private func setDemo(_ on: Bool) {
@@ -524,100 +631,26 @@ final class AppStore {
         isDemo = on
     }
 
-    /// Os códigos do Meu Pluggy passam para o servidor, que lê os bancos mesmo com o app fechado.
-    private func moveBanks() async {
-        guard let server else { return }
-        if let s = try? await ServerClient(server).status(), s.pluggy != nil {
-            banks(true)
-            Keychain.delete()
-        } else if let keys = Keychain.read() {
-            do {
-                try await ServerClient(server).connect(keys)
-                Keychain.delete()
-                banks(true)
-                await exchange()
-            } catch {
-                banks(false)
-                say("Entrei na versão web, mas os bancos precisam ser ligados de novo.")
-            }
-        } else {
-            banks(false)
-        }
+    // MARK: Vindo de uma versão antiga do app
+
+    /// Até a build 7 o iPhone guardava os dados e mandava depois. O que faltou mandar vai antes da primeira leitura, e o servidor junta.
+    private func sendOldFile(_ client: ServerClient) async throws {
+        let u = UserDefaults.standard
+        guard u.bool(forKey: "servidor-falta-mandar") else { return }
+        if let old = Vault.old() { try await client.push(old, base: u.integer(forKey: "servidor-versao")) }
+        u.removeObject(forKey: "servidor-falta-mandar")
     }
 
-    /// Junta várias mudanças seguidas num envio só.
-    private func pushSoon() {
-        pushTimer?.cancel()
-        pushTimer = Task {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            await exchange()
+    /// Os códigos do Meu Pluggy que uma versão antiga guardou aqui passam para o servidor.
+    private func moveBanks(_ key: ServerKey) async {
+        guard let keys = Keychain.read() else { return }
+        if !hasKeys {
+            do { try await ServerClient(key).connect(keys) } catch { return say("Entrei, mas os bancos precisam ser ligados de novo.") }
         }
+        Keychain.delete()
     }
+}
 
-    /// Manda o que mudou aqui e traz o que mudou lá. Uma conversa por vez.
-    func exchange() async {
-        while let running = exchanging { await running.value }
-        guard let server, !frozen, !isDemo, !locked else { return }
-        let t = Task {
-            await talk(to: server)
-            exchanging = nil
-        }
-        exchanging = t
-        await t.value
-    }
-
-    private func talk(to key: ServerKey) async {
-        let client = ServerClient(key)
-        do {
-            for _ in 0..<4 {
-                let sent = version, answer = unsent ? try await client.push(data, base: rev) : try await client.pull(since: rev)
-                guard server == key else { return }
-                // Mudou algo aqui durante a conversa: repete com a mesma base, e o servidor junta tudo.
-                guard sent == version else { continue }
-                if let d = answer.data { await adopt(d, rev: answer.rev) } else {
-                    rev = answer.rev
-                    unsent = false
-                }
-                serverError = nil
-                break
-            }
-            let status = try await client.status()
-            guard server == key else { return }
-            banks(status.pluggy != nil)
-            syncError = status.pluggy?.error
-        } catch {
-            guard server == key else { return }
-            serverError = error.localizedDescription
-        }
-    }
-
-    /// Põe no lugar o que veio do servidor. A versão só vale depois de gravada.
-    private func adopt(_ d: AppData, rev new: Int) async {
-        if d != data {
-            undoData = nil
-            if toast?.canUndo == true { toast = nil }
-            withAnimation(Motion.card) { set(d, remote: true) }
-        }
-        let mine = version
-        await saving?.value
-        guard server != nil, mine == version else { return }
-        rev = new
-        unsent = false
-    }
-
-    private func syncThroughServer(manual: Bool) async {
-        guard manual, hasKeys, let server else { return await exchange() }
-        syncing = true
-        defer { syncing = false }
-        do {
-            let r = try await ServerClient(server).sync().result
-            await exchange()
-            syncError = r.error
-            tell(added: r.added)
-        } catch {
-            syncError = error.localizedDescription
-            say(error.localizedDescription)
-        }
-    }
+extension AppData {
+    var isBlank: Bool { transactions.isEmpty && bills.isEmpty && incomes.isEmpty }
 }

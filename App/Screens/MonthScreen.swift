@@ -170,12 +170,3 @@ struct MonthScreen: View {
         }
     }
 }
-
-extension Engine {
-    /// Uma frase sobre o mês depois do próximo, que não tem os extras.
-    var nextMonthsText: String {
-        let after = cycle(2), left = forecast(after).left
-        return left.isNegative ? "Em \(after.name) faltariam \(BRL.rounded(-left)). Guarde a sobra ou corte mais no dia a dia."
-            : "Em \(after.name), no mesmo plano, sobram \(BRL.rounded(left))."
-    }
-}

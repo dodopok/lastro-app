@@ -107,10 +107,11 @@ struct PlanScreen: View {
     }
 
     private func edit(_ body: @escaping (inout MonthPlan) -> Void) {
+        let key = c.key
         store.change { d in
-            var p = d.plans[c.key] ?? MonthPlan()
+            var p = d.plans[key] ?? MonthPlan()
             body(&p)
-            d.plans[c.key] = p
+            d.plans[key] = p
         }
     }
 
@@ -131,7 +132,7 @@ struct PlanScreen: View {
     @ViewBuilder
     private var bills: some View {
         head("As contas estão certas?", "Comparei cada uma com o que saiu do banco.")
-        ForEach(changed, id: \.0.id) { b, paid, when in
+        ForEach(e.raised, id: \.bill.id) { b, paid, when in
             Tip("Você combinou \(BRL.format(b.amount)) pra **\(b.name)**, mas saíram **\(BRL.format(paid))** em \(when.name).") {
                 Button("Usar \(BRL.format(paid))") {
                     store.change("\(b.name) agora é \(BRL.format(paid))") { d in
@@ -143,16 +144,6 @@ struct PlanScreen: View {
             .transition(.scale(scale: 0.95).combined(with: .opacity))
         }
         BillList(cycle: c)
-    }
-
-    /// Contas em que o banco mostrou pelo menos 5% e R$ 5 a mais.
-    private var changed: [(Bill, Money, Cycle)] {
-        store.data.bills.compactMap { b in
-            guard b.cardId == nil, b.id != store.data.partner?.allowanceBillId, let (paid, when) = e.lastPaid(b),
-                  paid.cents - b.amount.cents >= max(500, b.amount.cents / 20) else { return nil }
-            return (b, paid, when)
-        }
-        .prefix(2).map { $0 }
     }
 
     private static let ideas: [(String, String, String)] = [
@@ -184,8 +175,9 @@ struct PlanScreen: View {
     }
 
     private func set(_ name: String, _ m: Money) {
+        let new = MonthPlan.Extra(name: name, amount: m)
         edit { p in
-            if let i = p.extras.firstIndex(where: { $0.name == name }) { p.extras[i].amount = m } else { p.extras.append(.init(name: name, amount: m)) }
+            if let i = p.extras.firstIndex(where: { $0.name == name }) { p.extras[i].amount = m } else { p.extras.append(new) }
         }
     }
 
@@ -292,8 +284,8 @@ struct LimitsEditor: View {
         let e = store.engine, total = e.limitsTotal, days = max(e.next.length, 1)
         if e.flexAverage.cents > 0 {
             HStack(spacing: 8) {
-                ForEach([("Como hoje", 1.0), ("Cortar 20%", 0.8), ("Cortar 40%", 0.6)], id: \.0) { name, k in
-                    let s = store.suggested(k)
+                ForEach([("Como hoje", 100), ("Cortar 20%", 80), ("Cortar 40%", 60)], id: \.0) { name, k in
+                    let s = e.suggested(k)
                     Chip(title: name, on: Cat.flexible.allSatisfy { store.data.limit($0) == s[$0.rawValue] }, fills: true) {
                         withAnimation(Motion.number) { store.setLimits { $0 = s } }
                     }
