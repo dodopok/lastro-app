@@ -31,7 +31,7 @@ struct AnotarAvisoIntent: AppIntent {
 /// Para a automação da Carteira: compra por aproximação com um cartão deste iPhone.
 struct AnotarCompraIntent: AppIntent {
     static let title: LocalizedStringResource = "Anotar compra da Carteira"
-    static let description = IntentDescription("Anota no Lastro uma compra feita por aproximação com o iPhone.")
+    static let description = IntentDescription("Anota no Lastro uma compra feita por aproximação.")
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
