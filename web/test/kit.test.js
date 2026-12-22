@@ -37,6 +37,11 @@ export function snapshot(d, today) {
     const c = e.cycle(o);
     add(`paga com ${c.key}`, e.bills(c).map((b) => `${b.id}:${e.payer(b, c)?.id ?? "-"}`));
   }
+  for (const o of [-1, 0, 1, 2]) {
+    const c = e.cycle(o);
+    add(`vence ${c.key}`, d.bills.map((b) => { const s = e.state(b, c); return `${b.id}:${e.dueDate(b, c) ?? "-"}:${s.kind === "paid" ? `paid ${s.amount} ${s.day ?? "-"}` : s.kind}`; }));
+  }
+  add("ficou", e.carried ? `${e.carried.cycle.key} ${e.carried.bills.map((b) => b.id)}` : "-");
   add("sem dono", e.unclaimed.map((u) => `${u.pattern} ${u.list.length} ${u.total}`));
   add("cai", d.incomes.map((i) => { const x = e.due(i); return `${i.id}:${x.cycle.key}:${x.amount}:${x.gap}`; }));
   add("mudou", d.incomes.map((i) => e.drift(i) ?? 0));

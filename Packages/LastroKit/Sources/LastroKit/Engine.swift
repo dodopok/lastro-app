@@ -10,6 +10,8 @@ public struct Cycle: Hashable, Sendable, Identifiable {
     public let month: Int
     /// O salário já caiu de verdade, ou é só a previsão.
     public let received: Bool
+    /// Os dias do mês se o salário caísse na data prevista. É por eles que se sabe de que mês é cada vencimento.
+    public let planned: ClosedRange<Day>
 
     public var id: String { key }
     public var name: String { Day.months[month - 1] }
@@ -61,7 +63,7 @@ public struct Engine: Sendable {
         let received = Dictionary(grouping: data.transactions.filter { $0.incomeId != nil && !$0.ignored }, by: { $0.incomeId ?? "" })
             .mapValues { $0.map(\.day) }
         let now = MonthKey.index("\(today.year)-\(Day.pad(today.month))")
-        var starts: [(day: Day, real: Bool, month: Int)] = []
+        var starts: [(day: Day, real: Bool, month: Int, planned: Day)] = []
         for month in (now - 14)...(now + 15) {
             let key = MonthKey.make(month)
             // Sem ninguém no lugar de quem saiu, a maior entrada daquele mês abre o mês.
@@ -77,17 +79,18 @@ public struct Engine: Sendable {
             let days = anchor.flatMap { received[$0.id] } ?? []
             func far(_ d: Day) -> Int { abs(d.days(until: predicted)) }
             if let real = days.filter({ far($0) <= 9 }).min(by: { far($0) < far($1) }) {
-                starts.append((real, true, month))
+                starts.append((real, true, month, predicted))
             } else if predicted <= today, today.days(until: predicted) > -4, !days.isEmpty {
                 // Atrasou: o mês só vira quando o dinheiro cai, com até 3 dias de tolerância.
-                starts.append((today.adding(days: 1), false, month))
+                starts.append((today.adding(days: 1), false, month, predicted))
             } else {
-                starts.append((predicted, false, month))
+                starts.append((predicted, false, month, predicted))
             }
         }
         return zip(starts, starts.dropFirst()).compactMap { a, b in
             guard a.day < b.day else { return nil }
-            return Cycle(start: a.day, end: b.day.adding(days: -1), key: MonthKey.make(a.month), year: a.month / 12, month: a.month % 12 + 1, received: a.real)
+            return Cycle(start: a.day, end: b.day.adding(days: -1), key: MonthKey.make(a.month), year: a.month / 12, month: a.month % 12 + 1, received: a.real,
+                         planned: a.planned...max(a.planned, b.planned.adding(days: -1)))
         }
     }
 
@@ -165,13 +168,52 @@ public struct Engine: Sendable {
     public enum BillState: Equatable, Sendable { case paid(Money, Day?), skipped, open }
 
     public func state(of b: Bill, in c: Cycle) -> BillState {
-        let paid = transactions(in: c).filter { $0.billId == b.id && !$0.ignored && $0.isOut }
+        let paid = payments(of: b, in: c)
         if !paid.isEmpty { return .paid(paid.sum(\.spent), paid.map(\.day).max()) }
         switch b.marks[c.key] {
         case .paid: return .paid(amount(of: b, in: c), nil)
         case .skipped: return .skipped
         case nil: return .open
         }
+    }
+
+    private func before(_ c: Cycle) -> Cycle? { cycles.firstIndex(of: c).flatMap { $0 > 0 ? cycles[$0 - 1] : nil } }
+
+    /// A conta do mês passado ainda vale neste: a parcela já estava anotada, ou o vencimento cai depois que o salário chegou.
+    /// Fora disso não cobra, para não inventar atraso.
+    private func lasts(_ b: Bill, _ old: Cycle, into c: Cycle) -> Bool {
+        guard let day = dueDate(of: b, in: old), amount(of: b, in: old).cents > 0 else { return false }
+        return b.itemsFrom.map { $0 <= old.key } == true || day >= c.start
+    }
+
+    /// O pagamento feito neste mês que quita o mês passado: bem antes do vencimento daqui, com a de lá sem pagamento no banco.
+    private func settlesPrevious(_ b: Bill, in c: Cycle) -> Transaction? {
+        guard let day = dueDate(of: b, in: c), let old = before(c), b.marks[old.key] != .skipped,
+              let t = own(b, in: c).min(by: { $0.day < $1.day }), t.day < day.adding(days: -5), lasts(b, old, into: c) else { return nil }
+        let moved = settlesPrevious(b, in: old)
+        return own(b, in: old).contains { $0.id != moved?.id } ? nil : t
+    }
+
+    private func own(_ b: Bill, in c: Cycle) -> [Transaction] { transactions(in: c).filter { $0.billId == b.id && !$0.ignored && $0.isOut } }
+
+    /// O que o banco mostra que pagou a conta deste mês, mesmo que tenha saído depois que o salário virou o mês.
+    private func payments(of b: Bill, in c: Cycle) -> [Transaction] {
+        let moved = settlesPrevious(b, in: c)
+        let mine = own(b, in: c).filter { $0.id != moved?.id }
+        guard mine.isEmpty, let i = cycles.firstIndex(of: c), i + 1 < cycles.count, let late = settlesPrevious(b, in: cycles[i + 1]) else { return mine }
+        return [late]
+    }
+
+    /// Contas do mês passado que ainda estão em aberto.
+    public var carried: (cycle: Cycle, bills: [Bill])? {
+        guard let old = before(current) else { return nil }
+        let list = data.bills.filter { lasts($0, old, into: current) && state(of: $0, in: old) == .open }
+        return list.isEmpty ? nil : (old, list)
+    }
+
+    /// O mês em que a conta precisa de atenção: o passado, se ela ficou em aberto, ou o atual.
+    public func pending(_ b: Bill) -> Cycle {
+        carried.flatMap { old in old.bills.contains { $0.id == b.id } ? old.cycle : nil } ?? current
     }
 
     /// As contas do mês. Uma dívida em parcelas some no mês em que não vence nada.
@@ -300,8 +342,8 @@ public struct Engine: Sendable {
 
     /// O que já foi mandado e o que falta de uma dívida em parcelas.
     public func tab(of b: Bill) -> Tab {
-        let settled = state(of: b, in: current) != .open || b.itemsDue(in: current.key).cents == 0
-        let from = settled ? next.key : current.key, start = b.itemsFrom ?? from
+        let now = pending(b), settled = state(of: b, in: now) != .open || b.itemsDue(in: now.key).cents == 0
+        let from = settled ? next.key : now.key, start = b.itemsFrom ?? from
         let lines = (b.items ?? []).map { x in
             let before = max(0, MonthKey.index(from) - MonthKey.index(x.first)), done = min(before, x.count ?? before)
             return Tab.Line(item: x, done: done, left: x.count.map { x.amount * ($0 - done) } ?? .zero, end: x.count.map { MonthKey.shift(x.first, $0 - 1) })
@@ -353,13 +395,13 @@ public struct Engine: Sendable {
         data.incomes.filter { $0.enabled && $0.isActive(c.key) && received($0, in: c).cents == 0 && payday(of: $0, in: c) > today }.sum { amount(of: $0, in: c) }
     }
 
-    /// O dia em que a conta vence dentro do mês. Fim de semana e feriado passam pro próximo dia útil.
+    /// O dia em que a conta do mês vence, uma vez por mês mesmo que o salário caia antes ou depois. Fim de semana e feriado passam pro próximo dia útil.
     public func dueDate(of b: Bill, in c: Cycle) -> Day? {
         guard let n = b.dueDay else { return nil }
-        let first = Day(c.start.year, c.start.month, 1)
+        let first = Day(c.planned.lowerBound.year, c.planned.lowerBound.month, 1)
         for m in [first, first.adding(months: 1)] {
             var d = Day(m.year, m.month, min(max(n, 1), Day.lastDay(m.year, m.month)))
-            guard c.contains(d) else { continue }
+            guard c.planned.contains(d) else { continue }
             while !BankCalendar.isBusinessDay(d) { d = d.adding(days: 1) }
             return d
         }
@@ -392,7 +434,8 @@ public struct Engine: Sendable {
 
     /// O menor entre o que a conta aguenta e o que os limites deixam.
     public var safe: Safe {
-        let openBills = open(in: current).sum { amount(of: $0, in: current) }
+        let old = carried
+        let openBills = open(in: current).sum { amount(of: $0, in: current) } + (old?.bills.sum { amount(of: $0, in: old!.cycle) } ?? .zero)
         let planned = data.plans[current.key]?.held ?? .zero
         let free = balance + coming(in: current) - openBills - planned
         guard free.cents > 0 else { return Safe(perDay: .zero, reason: .empty, openBills: openBills) }

@@ -829,10 +829,50 @@ export class Engine {
 
   /** { kind: "paid", amount, day } · { kind: "skipped" } · { kind: "open" } */
   state(b, c) {
-    const paid = this.transactions(c).filter((t) => t.billId === b.id && !t.ignored && isOut(t));
+    const paid = this.payments(b, c);
     if (paid.length) return { kind: "paid", amount: sum(paid, (t) => -t.amount), day: paid.map((t) => t.day).sort(cmp).at(-1) };
     const mark = b.marks[c.key];
     return mark === "paid" ? { kind: "paid", amount: this.billAmount(b, c), day: null } : { kind: mark ?? "open" };
+  }
+
+  before(c) { return this.cycles[this.cycles.indexOf(c) - 1] ?? null; }
+  own(b, c) { return this.transactions(c).filter((t) => t.billId === b.id && !t.ignored && isOut(t)); }
+
+  /** A conta do mês passado ainda vale neste: a parcela já estava anotada, ou o vencimento cai depois que o salário chegou.
+   *  Fora disso não cobra, para não inventar atraso. */
+  lasts(b, old, c) {
+    const day = this.dueDate(b, old);
+    return !!day && this.billAmount(b, old) > 0 && ((!!b.itemsFrom && b.itemsFrom <= old.key) || day >= c.start);
+  }
+
+  /** O pagamento feito neste mês que quita o mês passado: bem antes do vencimento daqui, com a de lá sem pagamento no banco. */
+  settlesPrevious(b, c) {
+    const day = this.dueDate(b, c), old = this.before(c);
+    if (!day || !old || b.marks[old.key] === "skipped") return null;
+    const t = this.own(b, c).reduce((a, x) => (!a || x.day < a.day ? x : a), null);
+    if (!t || t.day >= addDays(day, -5) || !this.lasts(b, old, c)) return null;
+    const moved = this.settlesPrevious(b, old);
+    return this.own(b, old).some((x) => x !== moved) ? null : t;
+  }
+
+  /** O que o banco mostra que pagou a conta deste mês, mesmo que tenha saído depois que o salário virou o mês. */
+  payments(b, c) {
+    const moved = this.settlesPrevious(b, c), mine = this.own(b, c).filter((t) => t !== moved), after = this.cycles[this.cycles.indexOf(c) + 1];
+    const late = !mine.length && after ? this.settlesPrevious(b, after) : null;
+    return late ? [late] : mine;
+  }
+
+  /** Contas do mês passado que ainda estão em aberto: { cycle, bills }, ou null. */
+  get carried() {
+    const old = this.before(this.current);
+    const bills = old ? this.data.bills.filter((b) => this.lasts(b, old, this.current) && this.state(b, old).kind === "open") : [];
+    return bills.length ? { cycle: old, bills } : null;
+  }
+
+  /** O mês em que a conta precisa de atenção: o passado, se ela ficou em aberto, ou o atual. */
+  pending(b) {
+    const old = this.carried;
+    return old?.bills.some((x) => x.id === b.id) ? old.cycle : this.current;
   }
 
   /** As contas do mês. Uma dívida em parcelas some no mês em que não vence nada. */
@@ -860,7 +900,7 @@ export class Engine {
 
   /** O que já foi mandado e o que falta de uma dívida em parcelas. */
   tab(b) {
-    const now = this.current.key, settled = this.state(b, this.current).kind !== "open" || !itemsDue(b, now), from = settled ? this.next.key : now, start = b.itemsFrom ?? from;
+    const at = this.pending(b), now = at.key, settled = this.state(b, at).kind !== "open" || !itemsDue(b, now), from = settled ? this.next.key : now, start = b.itemsFrom ?? from;
     const sent = this.data.transactions.filter((t) => t.billId === b.id && !t.ignored && isOut(t));
     const items = (b.items ?? []).map((x) => {
       const before = monthIndex(from) - monthIndex(x.first), done = Math.max(0, x.count ? Math.min(x.count, before) : before);
@@ -943,7 +983,8 @@ export class Engine {
 
   /** O menor entre o que a conta aguenta e o que os limites deixam. */
   get safe() {
-    const c = this.current, openBills = sum(this.open(c), (b) => this.billAmount(b, c));
+    const c = this.current, old = this.carried;
+    const openBills = sum(this.open(c), (b) => this.billAmount(b, c)) + (old ? sum(old.bills, (b) => this.billAmount(b, old.cycle)) : 0);
     const free = this.balance + this.coming(c) - openBills - held(this.data.plans[c.key]);
     if (free <= 0) return { perDay: 0, reason: "empty", openBills };
     const byBalance = div(free, this.daysToNext);
@@ -1031,14 +1072,14 @@ export class Engine {
     return left < 0 ? `Em ${after.name} faltariam ${brl0(-left)}. Guarde a sobra ou corte mais no dia a dia.` : `Em ${after.name}, no mesmo plano, sobram ${brl0(left)}.`;
   }
 
-  /** O dia em que a conta vence dentro do mês. Fim de semana e feriado passam pro próximo dia útil. */
+  /** O dia em que a conta do mês vence, uma vez por mês mesmo que o salário caia antes ou depois. Fim de semana e feriado passam pro próximo dia útil. */
   dueDate(b, c) {
     if (!b.dueDay) return null;
-    const first = `${c.start.slice(0, 7)}-01`;
+    const [from, until] = c.planned, first = `${from.slice(0, 7)}-01`;
     for (const m of [first, addMonths(first, 1)]) {
       const [y, mo] = ymd(m);
       let d = mkDay(y, mo, Math.min(b.dueDay, lastDay(y, mo)));
-      if (d < c.start || d > c.end) continue;
+      if (d < from || d > until) continue;
       while (!isBusinessDay(d)) d = addDays(d, 1);
       return d;
     }
@@ -1081,17 +1122,17 @@ function makeCycles(data, today) {
     const [y, m] = ymd(`${shiftKey(month, early ? -1 : 0)}-01`), predicted = ruleDate(when, y, m), received = byIncome.get(anchor?.id) ?? [];
     const far = (d) => Math.abs(daysUntil(d, predicted));
     const real = received.filter((d) => far(d) <= 9).reduce((a, d) => (a === null || far(d) < far(a) ? d : a), null);
-    if (real) starts.push([real, true, month]);
+    if (real) starts.push([real, true, month, predicted]);
     // Atrasou: o mês só vira quando o dinheiro cai, com até 3 dias de tolerância.
-    else if (predicted <= today && daysUntil(today, predicted) > -4 && received.length) starts.push([addDays(today, 1), false, month]);
-    else starts.push([predicted, false, month]);
+    else if (predicted <= today && daysUntil(today, predicted) > -4 && received.length) starts.push([addDays(today, 1), false, month, predicted]);
+    else starts.push([predicted, false, month, predicted]);
   }
   const out = [];
   for (let i = 0; i + 1 < starts.length; i += 1) {
-    const [start, got, month] = starts[i], after = starts[i + 1][0];
+    const [start, got, month, from] = starts[i], [after, , , until] = starts[i + 1];
     if (start >= after) continue;
     const end = addDays(after, -1), name = keyName(month);
-    out.push({ start, end, key: month, name, title: cap(name), year: Number(month.slice(0, 4)), received: got, length: daysUntil(start, end) + 1 });
+    out.push({ start, end, key: month, name, title: cap(name), year: Number(month.slice(0, 4)), received: got, planned: [from, addDays(until, -1)], length: daysUntil(start, end) + 1 });
   }
   return out;
 }
@@ -1108,10 +1149,9 @@ export const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(
 /** O que tem prazo, do mais urgente para o menos. Cada um some quando a pessoa resolve. */
 function alerts(e) {
   const d = e.data, c = e.current, late = [], due = [], out = [];
-  const before = e.index > 0 ? e.cycles[e.index - 1] : null;
+  const before = e.carried;
   for (const b of d.bills) {
-    // Do mês passado só cobra parcela que já estava anotada, para não inventar atraso.
-    for (const x of before && b.itemsFrom && b.itemsFrom <= before.key ? [before, c] : [c]) {
+    for (const x of before?.bills.includes(b) ? [before.cycle, c] : [c]) {
       const day = e.dueDate(b, x), amount = e.billAmount(b, x);
       if (!day || amount <= 0 || e.state(b, x).kind !== "open") continue;
       const days = daysUntil(e.today, day), one = { b, day, days, amount, month: x.key };
@@ -1125,7 +1165,7 @@ function alerts(e) {
   const all = [...late, ...due], total = sum(all, (x) => x.amount), has = Math.max(0, e.balance) + e.coming(c);
   if (d.accounts.length && total > has) {
     add("short", `short-${c.key}`, `Faltam ${brl0(total - has)} pro que vence antes do salário`,
-      `${listed(all.map((x) => x.b.name))}: ${brl(total)}. Você tem ${brl(has)} até ${long(e.next.start)}.`);
+      `${listed([...new Set(all.map((x) => x.b.name))])}: ${brl(total)}. Você tem ${brl(has)} até ${long(e.next.start)}.`);
   }
   for (const x of due.filter((y) => y.days <= 3).sort((a, b) => a.days - b.days)) {
     add("due", `due-${x.b.id}-${x.month}`, `${x.b.name} vence ${x.days === 0 ? "hoje" : x.days === 1 ? "amanhã" : `em ${x.days} dias`}`,
