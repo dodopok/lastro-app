@@ -44,9 +44,10 @@ final class ScreensTests: XCTestCase {
     }
 
     /// O modo das fotos não grava nada. Aqui o app grava e agenda avisos de verdade, e tem que abrir de novo.
+    /// No dia 29 cai um salário no exemplo, e isso dispara um aviso na hora.
     func testGravaEAbreDeNovo() {
         let app = XCUIApplication()
-        app.launchArguments = ["-dia", "2026-12-21"]
+        app.launchArguments = ["-dia", "2026-12-29"]
         app.launch()
         let demo = app.buttons["Ver com dados de exemplo"]
         if demo.waitForExistence(timeout: 10) { demo.tap() }
