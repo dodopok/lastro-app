@@ -1,7 +1,7 @@
 // Gastos na hora, bancos, Meu Pluggy e ajustes.
 import { mergeData, brl, brl0, identify, long, ofxBalance, parseCSV, parseNotice, parseOFX, readData, unlinkedCards, dayOf, ymd } from "../kit.js";
 import { S, api, anchor, catName, change, copy, go, openSheet, partnerName, pull, redraw, say } from "../state.js";
-import { ActionRow, AddRow, Block, Field, Icon, Lines, NavRow, Page, Problem, Tile, html, useEffect, useRef, useState } from "../ui.js";
+import { ActionRow, AddRow, Block, Field, Icon, Lines, NavRow, Page, Problem, SwitchRow, Tile, html, useEffect, useRef, useState } from "../ui.js";
 
 const WHEN = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const when = (s) => WHEN.format(new Date(s));
@@ -194,6 +194,35 @@ function Password() {
     <${Problem} text=${problem} /><button class="big quiet" disabled=${!old || fresh.length < 10}>Trocar</button></form>`;
 }
 
+/** Avisos no celular. No iPhone, só funciona com o Lastro na Tela de Início. */
+function Push() {
+  const [on, setOn] = useState(null), [busy, setBusy] = useState(false), works = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  useEffect(() => { if (works) api("GET", "/api/push").then((r) => setOn(r), () => {}); }, []);
+  if (!works) {
+    const phone = /iPhone|iPad/.test(navigator.userAgent);
+    return html`<div class="tip" style=${{ marginTop: "12px" }}><b>${phone ? "Ponha o Lastro na Tela de Início" : "Este navegador não recebe avisos"}</b><p class="small">${phone ? "No Safari, toque em Compartilhar e em Adicionar à Tela de Início. Abra por esse ícone, entre com a sua senha e volte aqui pra ligar os avisos." : "Abra o Lastro no iPhone ou em outro navegador pra ligar."}</p></div>`;
+  }
+  const flip = async (want) => {
+    setBusy(true);
+    try {
+      if (want) {
+        // A permissão precisa sair direto do toque.
+        if (await Notification.requestPermission() !== "granted") throw new Error("Os avisos do Lastro estão bloqueados. Libere nos Ajustes do aparelho.");
+        await navigator.serviceWorker.register("/sw.js");
+        const place = await navigator.serviceWorker.ready, old = await place.pushManager.getSubscription();
+        const subscription = old ?? await place.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: on.key });
+        await api("POST", "/api/push", { subscription: subscription.toJSON() });
+      } else {
+        await api("DELETE", "/api/push");
+        await (await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
+      }
+      setOn({ ...on, on: want });
+      say(want ? "Avisos ligados neste aparelho" : "Avisos desligados");
+    } catch (e) { say(e.message); } finally { setBusy(false); }
+  };
+  return html`<${SwitchRow} title="Avisar neste aparelho" sub=${busy ? "Só um instante" : "Conta vencendo, salário, limite e resumo da semana"} on=${on?.on} onChange=${(v) => !busy && on && flip(v)} />`;
+}
+
 export function Settings() {
   const e = S.engine, d = S.data;
   const adjust = ({ data, patch }) => openSheet("confirmar", { id: "ajustes", title: "Aplicar estes ajustes?", action: "Aplicar", calm: true, text: "O resto dos seus dados fica como está.", list: patch.notes,
@@ -208,7 +237,10 @@ export function Settings() {
       <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${d.cards.length === 1 ? "1 cartão" : `${d.cards.length} cartões`} onClick=${() => go("cartoes")} />
       ${d.incomes.length > 0 && html`<label class="row"><${Tile} icon="calendario" /><${Lines} title="O mês começa com" /><span class="field" style=${{ flex: "0 1 190px" }}><select value=${anchor()?.id} onChange=${(ev) => { const id = ev.currentTarget.value; change(null, (x) => { x.settings.anchorIncomeId = id; }); }}>${d.incomes.map((i) => html`<option key=${i.id} value=${i.id}>${i.name}</option>`)}</select></span></label>`}<//>
     <${Block} title="Bancos"><${NavRow} icon="avisos" title="Gastos na hora" sub="Avisos do banco no iPhone" onClick=${() => go("avisos")} /><${NavRow} icon="bancos" title="Bancos e regras" sub=${d.rules.length === 1 ? "1 regra aprendida" : `${d.rules.length} regras aprendidas`} onClick=${() => go("bancos")} /><//></div>
-    <div><${Block} title="Quem entra" top="16"><${Devices} /><${Password} /><${ActionRow} icon="sair" title="Sair deste navegador" onClick=${async () => { await api("POST", "/api/sair").catch(() => {}); location.replace("/"); }} /><//>
+    <div><${Block} title="Avisos" top="16"><${Push} />
+      <${SwitchRow} title="Lembretes" sub="Conferir à noite, preparar o mês e resumo de segunda" on=${d.settings.reminder} onChange=${(on) => change(null, (x) => { x.settings.reminder = on; })} />
+      <${SwitchRow} title="Limites" sub="Quando uma categoria vai acabar ou passou" on=${d.settings.limitAlert} onChange=${(on) => change(null, (x) => { x.settings.limitAlert = on; })} /><//>
+    <${Block} title="Quem entra"><${Devices} /><${Password} /><${ActionRow} icon="sair" title="Sair deste navegador" onClick=${async () => { await api("POST", "/api/sair").catch(() => {}); location.replace("/"); }} /><//>
     <${Block} title="Seus dados"><${FilePicker} onFile=${take}>${(open) => html`<${ActionRow} icon="baixar" title="Importar extrato, fatura ou dados" sub="Arquivo do Lastro, OFX ou CSV" onClick=${open} />`}<//>
       <${ActionRow} icon="subir" title="Exportar tudo" sub="Uma cópia pra você guardar" onClick=${exportAll} />
       <${ActionRow} danger icon="lixo" title="Apagar tudo e recomeçar" onClick=${() => openSheet("confirmar", { id: "apagar", title: "Apagar tudo?", password: true, action: "Apagar tudo",
@@ -216,5 +248,5 @@ export function Settings() {
           await api("DELETE", "/api/tudo", { password });
           location.replace("/");
         } })} />
-      <p class="small muted" style=${{ marginTop: "16px" }}>Seus dados ficam criptografados no seu servidor do Railway e só abrem com a sua senha. Os lembretes e o Face ID ficam nos Ajustes do app do iPhone.</p><//></div></div><//>`;
+      <p class="small muted" style=${{ marginTop: "16px" }}>Seus dados ficam criptografados no seu servidor do Railway e só abrem com a sua senha. O Face ID fica nos Ajustes do app do iPhone.</p><//></div></div><//>`;
 }

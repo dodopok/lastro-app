@@ -34,6 +34,10 @@ export function Partner() {
   if (!p) return html`<${Page} title="Dividir com alguém" lead="Eu separo os Pix de vocês em mesada, fatura e casa."><${Block}><button class="big" onClick=${() => openSheet("parceiro")}>Começar</button><//><//>`;
   const pix = e.partnerPix(c), sent = pix.filter(isOut), out = sum(sent, (t) => -t.amount), back = sum(pix.filter((t) => !isOut(t)), (t) => t.amount), a = allowance();
   const blank = sum(sent.filter((t) => !t.label && !t.billId), (t) => -t.amount);
+  // Os dois meses anteriores também contam na média, então dá para rotular os maiores.
+  const older = e.withData.filter((x) => x !== c).slice(-2).flatMap((x) => e.partnerPix(x)).filter((t) => isOut(t) && !t.label && !t.billId && t.amount <= -10_000).sort((x, y) => x.amount - y.amount).slice(0, 12);
+  const row = (t) => html`<div key=${t.id} style=${{ padding: "14px 0", borderTop: "1px solid var(--line)" }}>
+      <div class="pair" style=${{ border: 0, minHeight: "32px" }}><b>${brl(-t.amount)}</b><span class="small muted">${long(t.day)}</span></div><${Chips} list=${chips} value=${labelKey(t.label)} onPick=${(k) => pick(t, k)} /></div>`;
   const chips = [["mesada", "Mesada"], ...S.data.cards.map((k) => [`fatura:${k.id}`, k.name]), ["casa", "Casa"]];
   const pick = (t, k) => change(null, (d) => {
     if (labelKey(t.label) !== k) return answer(d, t.id, { label: k === "mesada" ? label.mesada() : k === "casa" ? label.casa() : label.fatura(k.slice(7)) });
@@ -54,8 +58,8 @@ export function Partner() {
     <${Block} title="Mesada">${a && html`<${NavRow} icon="parceiro" title="Valor da mesada" sub=${`${brl0(a.amount)} com ${incomeOf(a.incomeId)?.name ?? "nenhum salário"}`} onClick=${() => openSheet("conta", a.id)} />`}
       <${SwitchRow} title="Descontar o que passar" sub=${`Mesada de ${e.next.name}: ${brl0(a ? e.billAmount(a, e.next) : 0)}`} on=${p.discountOverflow} onChange=${(on) => change(null, (d) => { d.partner.discountOverflow = on; })} />
       <${NavRow} icon="pessoas" title="Nome e como aparece no banco" sub=${p.matchers.join(", ")} onClick=${() => openSheet("parceiro")} /><//></div>
-    ${sent.length > 0 && html`<${Block} title="Pix do mês">${[...sent].sort((x, y) => x.amount - y.amount).slice(0, 12).map((t) => html`<div key=${t.id} style=${{ padding: "14px 0", borderTop: "1px solid var(--line)" }}>
-      <div class="pair" style=${{ border: 0, minHeight: "32px" }}><b>${brl(-t.amount)}</b><span class="small muted">${long(t.day)}</span></div><${Chips} list=${chips} value=${labelKey(t.label)} onPick=${(k) => pick(t, k)} /></div>`)}<//>`}</div><//>`;
+    ${sent.length > 0 && html`<${Block} title="Pix do mês">${[...sent].sort((x, y) => x.amount - y.amount).slice(0, 12).map(row)}<//>`}
+      ${older.length > 0 && html`<${Block} title="Meses anteriores, sem rótulo" note="Os maiores. Dizer o que foi deixa a média certa.">${older.map(row)}<//>`}</div><//>`;
 }
 
 function cardNote(c) {

@@ -66,6 +66,7 @@ export class Store {
     this.db.exec("DELETE FROM docs");
     this.set("pluggy", null);
     this.set("sync", null);
+    this.set("told", null);
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
   }
 

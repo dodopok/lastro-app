@@ -13,6 +13,9 @@ struct TodayScreen: View {
             VStack(spacing: 0) {
                 header
                 attention
+                if !e.alerts.isEmpty {
+                    Block("Pra resolver", top: 20) { VStack(spacing: 12) { ForEach(e.alerts) { AlertCard(alert: $0) } } }
+                }
                 VStack(spacing: 0) {
                     NavRow(title: plan?.done == true ? "\(e.next.title) está planejado" : "Prepare \(e.next.name) até \(e.next.start.long)",
                            sub: plan?.done == true ? "Sobra prevista: \(BRL.rounded(e.forecast(e.next).left))" : "5 passos, já preenchidos",
@@ -148,5 +151,41 @@ struct TodayScreen: View {
             .background(fill)
         }
         .buttonStyle(.press)
+    }
+}
+
+/// Algo com prazo. Traz o que fazer e some quando está resolvido.
+private struct AlertCard: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.openSheet) private var openSheet
+    var alert: LastroKit.Alert
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(alert.title).font(.display(19)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
+            Text(alert.body).font(.body(15)).foregroundStyle(Tone.soft).lineSpacing(3)
+            if let id = alert.billId, let month = alert.month, let b = store.data.bills.first(where: { $0.id == id }) {
+                HStack(spacing: 10) {
+                    Button("Já paguei") {
+                        store.change("\(b.name): paga") { d in if let i = d.bills.firstIndex(where: { $0.id == id }) { d.bills[i].marks[month] = .paid } }
+                    }
+                    .buttonStyle(.big(.quiet, height: 50))
+                    Button("Ver a conta") { openSheet(.conta(id)) }.buttonStyle(.big(.plain, height: 50))
+                }
+                .padding(.top, 6)
+            }
+            if let c = alert.category {
+                Button("Ver os gastos") { router.show(.categoria(c)) }.buttonStyle(.big(.quiet, height: 50)).padding(.top, 6)
+            }
+        }
+        .monospacedDigit()
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            // Laranja só no que já passou ou não cabe.
+            if alert.kind == .late || alert.kind == .short { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Tone.orange, lineWidth: 2) }
+        }
     }
 }

@@ -50,6 +50,11 @@ batem. Mudou uma conta num lado, mude no outro.
 - **Todo dia:** o Meu Pluggy confirma os avisos e completa o que faltou, sem repetir.
 - **À mão:** extrato em OFX ou CSV, e gasto em dinheiro.
 
+## Avisos
+
+Conta vencendo, salário que caiu, dinheiro que não cobre o que vence, limite no fim e resumo de segunda. O app agenda no próprio iPhone.
+Na web o servidor manda por Web Push (`web/push.js`), sem dependências. No iPhone, o site precisa estar na Tela de Início.
+
 ## TestFlight
 
 Tudo que entra no `main` vira uma versão nova (`.github/workflows/testflight.yml`). Precisa destes segredos no repositório:

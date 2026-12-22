@@ -48,8 +48,8 @@ struct SettingsScreen: View {
                 NavRow(title: "Bancos e regras", sub: "\(d.rules.count) regras aprendidas", symbol: "building.columns") { router.go(.bancos) }
             }
             Block("Avisos") {
-                SwitchRow(title: "Lembretes", sub: "Às 21h se tiver algo pra conferir, e antes de o mês virar", on: setting(\.reminder, needsPermission: true))
-                SwitchRow(title: "Avisar perto do limite", sub: "Quando uma categoria passar de 80%", on: setting(\.limitAlert, needsPermission: true))
+                SwitchRow(title: "Lembretes", sub: "Conferir à noite, preparar o mês e resumo de segunda", on: setting(\.reminder, needsPermission: true))
+                SwitchRow(title: "Limites", sub: "Quando uma categoria vai acabar ou passou", on: setting(\.limitAlert, needsPermission: true))
             }
             Block("App") {
                 NavRow(title: "Versão web", sub: store.server.map { store.serverError ?? "Ligada a \($0.host)" } ?? "Os mesmos dados no computador", symbol: "laptopcomputer.and.iphone") { router.go(.web) }

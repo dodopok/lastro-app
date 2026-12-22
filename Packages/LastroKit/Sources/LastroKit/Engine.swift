@@ -23,7 +23,7 @@ public struct Engine: Sendable {
     public let data: AppData
     public let today: Day
     public let cycles: [Cycle]
-    private let currentIndex: Int
+    let currentIndex: Int
     /// Lançamentos de cada mês, separados uma vez só.
     private let byCycle: [String: [Transaction]]
 
@@ -340,14 +340,53 @@ public struct Engine: Sendable {
         limitsTotal.cents > 0 && (data.settings.limitsFrom.map { today >= $0 || current.start >= $0 } ?? true)
     }
 
+    /// O que ainda cai neste mês.
+    public func coming(in c: Cycle) -> Money {
+        data.incomes.filter { $0.enabled && $0.isActive(c.key) && received($0, in: c).cents == 0 && payday(of: $0, in: c) > today }.sum { amount(of: $0, in: c) }
+    }
+
+    /// O dia em que a conta vence dentro do mês. Fim de semana e feriado passam pro próximo dia útil.
+    public func dueDate(of b: Bill, in c: Cycle) -> Day? {
+        guard let n = b.dueDay else { return nil }
+        let first = Day(c.start.year, c.start.month, 1)
+        for m in [first, first.adding(months: 1)] {
+            var d = Day(m.year, m.month, min(max(n, 1), Day.lastDay(m.year, m.month)))
+            guard c.contains(d) else { continue }
+            while !BankCalendar.isBusinessDay(d) { d = d.adding(days: 1) }
+            return d
+        }
+        return nil
+    }
+
+    /// O que sai por mês e nenhuma conta, entrada ou limite cobre. Pix que volta do par abate.
+    public var outside: (partner: Money, others: Money, total: Money) {
+        let base = averageBase
+        func mean(_ f: (Transaction) -> Bool) -> Money {
+            let all = base.reduce(0) { a, c in
+                a - transactions(in: c).filter { $0.counts && $0.billId == nil && $0.incomeId == nil && !$0.category.isFlexible && $0.category != .renda && f($0) }.sum(\.amount).cents
+            }
+            return max(.zero, Money(cents: all).divided(by: base.count))
+        }
+        let partner = mean { $0.category == .parceiro }, others = mean { $0.category != .parceiro }
+        return (partner, others, partner + others)
+    }
+
+    /// Limites que cabem no que sobra do mês, tirando do que não é necessidade. Vazio se nem assim cabe.
+    public func fitLimits(_ c: Cycle) -> [Category: Money]? {
+        let f = forecast(c), room = (f.income - f.bills - f.extras).cents
+        func now(_ k: Category) -> Int { (limitsTotal.cents > 0 ? data.limit(k) : average(k)).cents }
+        let keep = Category.needed.map(now).reduce(0, +), rest = f.limits.cents - keep
+        guard room > keep, rest > 0 else { return nil }
+        return Dictionary(uniqueKeysWithValues: Category.flexible.map { k in
+            (k, Money(cents: room >= f.limits.cents || Category.needed.contains(k) ? now(k) : now(k) * (room - keep) / rest / 5000 * 5000))
+        })
+    }
+
     /// O menor entre o que a conta aguenta e o que os limites deixam.
     public var safe: Safe {
         let openBills = open(in: current).sum { amount(of: $0, in: current) }
-        let coming = data.incomes.filter { i in
-            i.enabled && i.isActive(current.key) && received(i, in: current).cents == 0 && payday(of: i, in: current) > today
-        }.sum { amount(of: $0, in: current) }
         let planned = data.plans[current.key]?.held ?? .zero
-        let free = balance + coming - openBills - planned
+        let free = balance + coming(in: current) - openBills - planned
         guard free.cents > 0 else { return Safe(perDay: .zero, reason: .empty, openBills: openBills) }
         let byBalance = free.divided(by: daysToNext)
         guard limitsActive else { return Safe(perDay: byBalance, reason: .balance, openBills: openBills) }

@@ -63,6 +63,7 @@ addEventListener("hashchange", () => {
   freshDay();
   redraw();
 });
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) location.hash = e.data.go; });
 addEventListener("online", refresh);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refresh());
 setInterval(() => document.visibilityState === "visible" && refresh(), 60_000);

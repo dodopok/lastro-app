@@ -36,10 +36,14 @@ public enum Merchants {
         ("PADARIA", nil, .restaurantes), ("PANIFICADORA", nil, .restaurantes), ("RESTAURANTE", nil, .restaurantes),
         ("CAFE", nil, .restaurantes), ("BURG", nil, .restaurantes), ("PIZZA", nil, .restaurantes), ("LANCHONETE", nil, .restaurantes),
         ("RAPPI", "Rappi", .delivery), ("KEETA", "Keeta", .delivery), ("ZE DELIVERY", "Zé Delivery", .delivery),
+        ("LINHAS AEREAS", nil, .transporte), ("ESTACIONA", nil, .transporte), ("TORRADORES", nil, .mercado), ("SUSHI", nil, .restaurantes),
+        ("CHOPERIA", nil, .restaurantes), ("RENEGOCIACAO", nil, .dividas), ("SALDO DEV", "Saldo devedor", .dividas),
     ]
 
     private static let groceryOnDelivery = ["SUPERMERC", "MERCADO", "EMPORIO", "SHOPPER", "ROLDAO", "SENDAS", "ASSAI", "CARREFOUR",
-                                            "HIROT", "COMPANHIA BRASILEI", "HORTI", "SACOLAO", "PAO DE AC"]
+                                            "HIROT", "COMPANHIA BRASILEI", "HORTI", "SACOLAO", "PAO DE AC", "REDE INTEGRADA", "HORTUS"]
+    /// O que chega pelo iFood e não é comida.
+    private static let goodsOnDelivery = ["AMERICANAS", "UTILIDADES", "PRECOLANDIA", "PAPELARIA"]
     private static let pharmacyOnDelivery = ["DROGAR", "DROGA", "FARMA", "RAIA"]
 
     public static func identify(_ raw: String) -> Hit {
@@ -50,6 +54,7 @@ public enum Merchants {
             let name = Norm.title(String(store))
             if pharmacyOnDelivery.contains(where: { store.contains($0) }) { return Hit(title: "iFood: \(name)", category: .farmacia) }
             if groceryOnDelivery.contains(where: { store.contains($0) }) { return Hit(title: "iFood: \(name)", category: .mercado) }
+            if goodsOnDelivery.contains(where: { store.contains($0) }) { return Hit(title: "iFood: \(name)", category: .compras) }
             return Hit(title: name.isEmpty ? "iFood" : "iFood: \(name)", category: .delivery)
         }
         if k.contains("IFOOD") || k.hasPrefix("IFD") { return Hit(title: "iFood", category: .delivery) }

@@ -68,7 +68,9 @@ import Testing
         }
         add("sem dono", e.unclaimed.map { "\($0.pattern) \($0.list.count) \($0.total.cents)" }.joined(separator: ","))
         add("mudou", d.incomes.map { "\(e.drift(of: $0)?.cents ?? 0)" }.joined(separator: ","))
+        for a in e.alerts { add("alerta", "\(a.id) | \(a.title) | \(a.body)") }
         for a in e.advice { add("conselho", "\(a.title) | \(a.body) | \(a.impact.cents)") }
+        add("cabe", (0...3).map { e.fitLimits(e.cycle($0)).map { l in Category.flexible.map { "\(l[$0]!.cents)" }.joined(separator: ",") } ?? "-" }.joined(separator: " "))
         add("perguntas", "\(e.questions.count) \(e.understood)")
         return out
     }
@@ -114,6 +116,11 @@ import Testing
         d.incomes.append(Income(id: "app", name: "Meu app", amount: .zero, rule: .day(16), matchers: ["PAGADOR DE APPS"], tolerance: 0))
         d.incomes[d.incomes.count - 1].variable = true
         d.bills.append(Bill(id: "bia", name: "Bia", category: .dividas, amount: Money(cents: 45_000), incomeId: main, matchers: ["BIA PRADO"]))
+        d.bills[d.bills.count - 1].dueDay = 24
+        d.bills.append(Bill(id: "escola", name: "Escola", category: .casa, amount: Money(cents: 95_000), incomeId: main))
+        d.bills[d.bills.count - 1].dueDay = 5
+        d.bills.append(Bill(id: "curso", name: "Curso", category: .casa, amount: Money(cents: 1_500_000), incomeId: main))
+        d.bills[d.bills.count - 1].dueDay = 25
         d.setItems([.init(id: "g", title: "Geladeira", amount: Money(cents: 25_000), count: 4, first: "2026-11"),
                     .init(id: "s", title: "Streaming", amount: Money(cents: 2_190), count: nil, first: "2026-10")], of: "bia", from: "2026-11")
         func entry(_ id: String, _ day: Day, _ cents: Int, _ raw: String) -> BankEntry {
@@ -121,7 +128,8 @@ import Testing
         }
         d.ingest([entry("m1", Day(2026, 11, 12), -27_190, "PIX ENVIADO BIA PRADO"), entry("m2", Day(2026, 12, 2), -20_000, "PIX ENVIADO BIA PRADO"),
                   entry("m3", Day(2026, 12, 16), 31_500, "TED RECEBIDA PAGADOR DE APPS"), entry("m4", Day(2026, 11, 20), 30_000, "PIX RECEBIDO CAIO MOTA"),
-                  entry("m5", Day(2026, 12, 20), 30_000, "PIX RECEBIDO CAIO MOTA")])
+                  entry("m5", Day(2026, 12, 20), 30_000, "PIX RECEBIDO CAIO MOTA"),
+                  entry("m6", Day(2026, 12, 18), -60_000, "RENEGOCIACAO BANCO"), entry("m7", Day(2026, 12, 18), -9_000, "IFD*AMERICANAS S.A")])
     }
 
     static func make() -> Golden {

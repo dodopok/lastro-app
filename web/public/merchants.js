@@ -92,4 +92,11 @@ export const KNOWN = [
   ["RAPPI", "Rappi", "delivery"],
   ["KEETA", "Keeta", "delivery"],
   ["ZE DELIVERY", "Zé Delivery", "delivery"],
+  ["LINHAS AEREAS", null, "transporte"],
+  ["ESTACIONA", null, "transporte"],
+  ["TORRADORES", null, "mercado"],
+  ["SUSHI", null, "restaurantes"],
+  ["CHOPERIA", null, "restaurantes"],
+  ["RENEGOCIACAO", null, "dividas"],
+  ["SALDO DEV", "Saldo devedor", "dividas"],
 ];
