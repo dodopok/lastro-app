@@ -1,5 +1,5 @@
 // As folhas que abrem por cima: lançamento, conta, entrada, cartão, par, dinheiro, arquivo e confirmações.
-import { CATEGORIES, CHOICES, FLEXIBLE, addStatement, amountIn, brl, cap, claim, full, isActive, isOut, itemsDue, keyName, long, newId, parseItems, recategorize, rule, shiftKey, stamp } from "../kit.js";
+import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, shiftKey, stamp } from "../kit.js";
 import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, say } from "../state.js";
 import { BigMoney, CategoryChips, Chip, Chips, DayPicker, Field, Icon, MoneyField, Problem, RulePicker, Sheet, Switch, SwitchRow, Tip, fieldText, html, money, pieces, useState } from "../ui.js";
 
@@ -25,13 +25,13 @@ function Transaction({ id }) {
   const n = S.data.transactions.filter((x) => x.title === t.title && x.id !== t.id && !x.edited && !x.billId).length, card = cardOf(t.cardId);
   const options = isOut(t) ? [...CHOICES, ...(S.data.partner ? ["parceiro"] : []), "proprias"] : ["renda", "proprias", ...FLEXIBLE];
   return html`<${Sheet} title=${t.title}>${(close) => html`<div><p class=${`t1 ${isOut(t) ? "" : "green"}`} style=${{ fontSize: "42px" }}>${isOut(t) ? "" : "+ "}${brl(Math.abs(t.amount))}</p>
-      <p class="mono small">${t.raw}</p><p class="small muted">${full(t.day)}. ${FROM[t.source]}${card ? `, cartão ${card.name}` : ""}</p></div>
+      <p class="mono small">${t.raw}</p><p class="small muted">${full(t.day)}. ${isByHand(t) ? "Você anotou, espera o banco confirmar" : FROM[t.source]}${card ? `, cartão ${card.name}` : ""}</p></div>
     ${t.refundPairId ? html`<${Tip}><p>Compra e estorno se cancelam, então nenhum dos dois conta.</p><//>` : html`<h3 class="t2" style=${{ fontSize: "17px" }}>Categoria</h3>
       ${n > 0 && html`<div class="pair" style=${{ border: 0 }}><span>${n === 1 ? "Mudar também o outro igual" : `Mudar também os outros ${n} iguais`}</span><${Switch} on=${similar} label="Mudar também os iguais" onChange=${setSimilar} /></div>`}
       <${CategoryChips} options=${options} value=${t.category} onPick=${(c) => c !== t.category && change(`${t.title}: ${catName(c)}`, (d) => recategorize(d, t.id, c, similar && n > 0))} />
       <${SwitchRow} title="Contar no mês" on=${!t.ignored} onChange=${(on) => change(on ? "Voltou pra conta" : "Fora da conta", (d) => { d.transactions.find((x) => x.id === t.id).ignored = !on; })} />`}
     <button class="big" onClick=${close}>Pronto</button>
-    ${t.source === "manual" && html`<button class="big danger" onClick=${() => { change("Gasto apagado", (d) => { d.transactions = d.transactions.filter((x) => x.id !== t.id); }); close(); }}>Apagar</button>`}`}<//>`;
+    ${(t.source === "manual" || isByHand(t)) && html`<button class="big danger" onClick=${() => { change(isOut(t) ? "Gasto apagado" : "Recebimento apagado", (d) => { d.transactions = d.transactions.filter((x) => x.id !== t.id); }); close(); }}>Apagar</button>`}`}<//>`;
 }
 
 function BillForm({ id }) {
@@ -215,6 +215,27 @@ function Cash() {
     }}>Salvar</button>`}<//>`;
 }
 
+/** Dinheiro que já caiu na conta e o Meu Pluggy ainda não mostrou. */
+function Received() {
+  const e = S.engine, dues = new Map(S.data.incomes.filter((i) => i.enabled && (isActive(i, e.current.key) || isActive(i, e.next.key))).map((i) => [i.id, e.due(i)]));
+  // Primeiro o que tem valor certo e cai mais perto de hoje.
+  const list = S.data.incomes.filter((i) => dues.has(i.id))
+    .sort((a, b) => !!a.variable - !!b.variable || dues.get(a.id).gap - dues.get(b.id).gap || dues.get(b.id).amount - dues.get(a.id).amount);
+  const [id, setId] = useState(list[0]?.id ?? null), [amount, setAmount] = useState(list[0] ? dues.get(list[0].id).amount : 0), [name, setName] = useState(""), [day, setDay] = useState(e.today);
+  const income = incomeOf(id), found = amount > 0 && noted(S.data, { incomeId: id, amount, day });
+  return html`<${Sheet} title="Recebi" sub="Anote o que já caiu na conta. Quando o banco mostrar, eu junto os dois.">${(close) => html`<${Label}>De onde veio<//>
+    <${Chips} kind="scroll" list=${[...list.map((i) => [i.id, i.name]), [null, "Outro"]]} value=${id} onPick=${(k) => { setId(k); setAmount(k ? dues.get(k).amount : 0); }} />
+    ${!income && html`<${Field} label="O que é" placeholder="Venda, serviço, reembolso" value=${name} onInput=${setName} />`}
+    <${BigMoney} label="Quanto caiu" value=${amount} onChange=${setAmount} />
+    <p class="small soft">${income ? "Se souber o valor exato, melhor. Se não, o banco corrige depois." : "Ponha o valor exato, com centavos. É por ele que eu reconheço quando o banco mostrar."}</p>
+    <${Chips} list=${[[e.today, "Hoje"], [addDays(e.today, -1), "Ontem"]]} value=${day} onPick=${setDay} />
+    ${found && html`<${Tip}><p>${`${found.same ? "Já está anotado" : "Já tem um recebimento perto deste dia"}: ${found.t.title}, ${brl(found.t.amount)} em ${long(found.t.day)}.${found.same ? "" : " Só anote se for outro depósito."}`}</p><//>`}
+    <button class="big" disabled=${!amount || found?.same} onClick=${() => {
+      change(`${income?.name ?? (name.trim() || "Recebimento")}: ${brl(amount)}`, (d) => { receive(d, { amount, incomeId: id, name: name.trim(), day }); });
+      close();
+    }}>${found && !found.same ? "Anotar mais um" : "Anotar"}</button>`}<//>`;
+}
+
 /** Um extrato ou uma fatura que a pessoa acabou de escolher. */
 function Statement({ id: f }) {
   const [card, setCard] = useState(null);
@@ -245,6 +266,6 @@ function Confirm({ id: c }) {
       <button class=${`big${c.calm ? "" : " danger"}`} style=${c.calm ? null : { background: "var(--red-soft)", color: "var(--red-ink)", minHeight: "56px" }} disabled=${busy || c.password && !password}>${c.action}</button><button type="button" class="big plain" onClick=${close}>Cancelar</button></form>`}<//>`;
 }
 
-const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, arquivo: Statement, confirmar: Confirm };
+const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, recebi: Received, arquivo: Statement, confirmar: Confirm };
 const sheetKey = ({ kind, id }) => (id && typeof id === "object" ? `${kind}:${id.id ?? id.item ?? `novo ${id.replaces ?? id.name ?? id.bill}`}` : `${kind}:${id}`);
 export const Sheets = () => S.sheet && html`<${KINDS[S.sheet.kind]} key=${sheetKey(S.sheet)} id=${S.sheet.id} />`;

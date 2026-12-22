@@ -94,7 +94,10 @@ struct StatementScreen: View {
                 } label: { Text(cycle.title).font(.body(15, .semibold)) }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Gasto em dinheiro", systemImage: "plus") { openSheet(.dinheiro) }
+                Menu {
+                    Button("Recebi", systemImage: "banknote") { openSheet(.recebi) }
+                    Button("Gasto em dinheiro", systemImage: "cart") { openSheet(.dinheiro) }
+                } label: { Label("Anotar", systemImage: "plus") }
             }
         }
     }

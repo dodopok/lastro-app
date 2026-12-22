@@ -26,6 +26,7 @@ enum Sheet: Identifiable, Hashable {
     case cartao(String?)
     case parceiro
     case dinheiro
+    case recebi
 
     var id: Self { self }
 }
@@ -128,6 +129,7 @@ struct Host: ViewModifier {
                 case .cartao(let id): CardSheet(id: id)
                 case .parceiro: PartnerSheet()
                 case .dinheiro: CashSheet()
+                case .recebi: ReceivedSheet()
                 }
             }
     }

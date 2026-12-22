@@ -23,6 +23,7 @@ export function Statement({ filter = "tudo", month }) {
           ${[...e.withData].reverse().map((c) => html`<option key=${c.key} value=${c.key}>${c.title}</option>`)}</select></label></div>
       <${Chips} kind="scroll" list=${filters} value=${filter} onPick=${(f) => to(f, cycle.key)} />
       <p class="small muted" aria-live="polite">${list.length === 1 ? "1 lançamento" : `${list.length} lançamentos`} em ${cycle.name}. Saíram ${brl(spent(list))}</p>
+      ${filter === "entradas" && html`<${AddRow} title="Recebi e ainda não apareceu" onClick=${() => openSheet("recebi")} />`}
       <div>${[...days].map(([day, items]) => html`<section key=${day}><header class="day"><h2>${name(day)}</h2>${spent(items) > 0 && html`<span class="muted">${brl(spent(items))}</span>`}</header>
         ${items.map((t) => html`<${TxRow} key=${t.id} t=${t} />`)}</section>`)}</div>
       ${list.length > shown && html`<button class="big quiet" onClick=${() => setShown(shown + 200)}>Mostrar mais</button>`}

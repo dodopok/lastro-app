@@ -45,6 +45,7 @@ export function Today() {
       <${Block} top="20">
         <${NavRow} icon="contas" title=${plan?.done ? `${e.next.title} está planejado` : `Prepare ${e.next.name} até ${long(e.next.start)}`}
           sub=${plan?.done ? `Sobra prevista: ${brl0(e.forecast(e.next).left)}` : "5 passos, já preenchidos"} onClick=${() => go("preparar")} />
+        <${NavRow} icon="renda" title="Recebi" sub="Salário ou outro dinheiro que já caiu na conta" onClick=${() => openSheet("recebi")} />
         <${NavRow} icon="comprar" title="Posso comprar?" sub="Veja o efeito nos próximos meses" onClick=${() => go("comprar")} />
         <${NavRow} icon="conselhos" title="Conselhos" sub=${e.advice[0]?.title ?? "Aparecem quando houver gastos"} onClick=${() => go("conselhos")} />
         <${NavRow} icon="mais" title="Anotar gasto em dinheiro" sub="O resto chega pelo banco" onClick=${() => openSheet("dinheiro")} />

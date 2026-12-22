@@ -38,6 +38,36 @@ struct IngestTests {
         #expect(r.confirmed == 2 && r.added == 1)
     }
 
+    @Test func recebiAntesDoBanco() {
+        var d = base()
+        d.accounts = [BankAccount(id: "c", name: "Conta", kind: .conta, balance: Money(reais: 100), balanceAt: Day(2026, 12, 28).date(hour: 8))]
+        let hoje = Day(2026, 12, 29), at = hoje.date(hour: 10)
+        #expect(d.receive(Money(reais: 5000), incomeId: "s", day: hoje, at: at) != nil)
+        #expect(d.receive(Money(reais: 5000), incomeId: "s", day: hoje, at: at) == nil)
+        #expect(d.noted(incomeId: "s", amount: Money(reais: 5100), day: hoje)?.same == false)
+        let e = Engine(d, today: hoje)
+        #expect(e.balance == Money(reais: 5100) && e.current.key == "2027-01" && e.current.received)
+        // O banco mostra outro valor, depois do fim de semana: junta e corrige.
+        let r = d.ingest([entry("1", Day(2027, 1, 2), 5123.45, "PIX RECEBIDO AURORA LTDA")])
+        #expect(r.confirmed == 1 && r.added == 0 && d.transactions.count == 1)
+        let t = d.transactions[0]
+        #expect(t.amount == Money(reais: 5123.45) && t.providerId == "1" && t.incomeId == "s" && !t.isByHand)
+        // Um segundo depósito é outro dinheiro.
+        #expect(d.ingest([entry("2", Day(2027, 1, 2), 900, "PIX RECEBIDO AURORA LTDA")]).added == 1)
+    }
+
+    @Test func recebiDeQuemPagaDuasEntradas() {
+        var d = base()
+        d.incomes.append(Income(id: "b", name: "Bico", amount: Money(reais: 1000), rule: .businessDayFromEnd(1), matchers: ["AURORA"]))
+        let dia = Day(2026, 12, 29)
+        d.receive(Money(reais: 5000), incomeId: "s", day: dia, at: dia.date(hour: 10))
+        d.receive(Money(reais: 80), incomeId: nil, name: "Venda", day: dia, at: dia.date(hour: 10))
+        #expect(d.ingest([entry("1", dia, 1000, "PIX RECEBIDO AURORA LTDA"), entry("2", dia, 5010, "PIX RECEBIDO AURORA LTDA"), entry("3", dia, 80, "PIX RECEBIDO FULANO")]).added == 1)
+        #expect(d.transactions.first { $0.providerId == "2" }?.incomeId == "s")
+        #expect(d.transactions.first { $0.providerId == "1" }?.incomeId == "b")
+        #expect(d.transactions.first { $0.providerId == "3" }?.title == "Venda")
+    }
+
     @Test func reconheceSalarioContaEFatura() {
         var d = base()
         d.ingest([entry("1", day, 5000, "PIX RECEBIDO AURORA LTDA"), entry("2", day, -1990, "QUINTOANDAR"),

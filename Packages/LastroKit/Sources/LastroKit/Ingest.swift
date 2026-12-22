@@ -27,8 +27,12 @@ extension AppData {
                 if known.contains(p) { continue }
                 known.insert(p)
             }
-            if let i = twin(of: e, excluding: taken) {
+            if let i = handTwin(of: e, excluding: taken) ?? twin(of: e, excluding: taken) {
                 taken.insert(transactions[i].id)
+                if transactions[i].isByHand {
+                    transactions[i].amount = e.amount
+                    transactions[i].raw = e.raw
+                }
                 if e.source == .banco || transactions[i].source == .aviso || transactions[i].source == .manual {
                     // O banco manda no valor, no dia e no texto. A pessoa manda no resto.
                     transactions[i].providerId = e.providerId ?? transactions[i].providerId
@@ -55,6 +59,28 @@ extension AppData {
         transactions.sort { ($0.day, $0.createdAt, $0.id) > ($1.day, $1.createdAt, $1.id) }
         result.questions = transactions.filter { fresh.contains($0.id) && $0.question != nil }.count
         return result
+    }
+
+    /// O que a pessoa anotou em "Recebi" e agora chegou pelo banco. O valor digitado pode ser aproximado, então vale a entrada.
+    private func handTwin(of e: BankEntry, excluding taken: Set<String>) -> Int? {
+        guard e.amount.cents > 0, e.cardId == nil else { return nil }
+        return transactions.indices.filter { j in
+            let t = transactions[j]
+            // Fim de semana com feriado empurra a data do banco em até 4 dias.
+            return t.isByHand && !taken.contains(t.id) && abs(t.day.days(until: e.day)) <= 4 && (t.amount == e.amount || sameIncome(t, e))
+        }.min { a, b in
+            func rank(_ j: Int) -> Int { (transactions[j].amount == e.amount ? 0 : 100) + abs(transactions[j].day.days(until: e.day)) }
+            return rank(a) < rank(b)
+        }
+    }
+
+    private func sameIncome(_ t: Transaction, _ e: BankEntry) -> Bool {
+        guard let i = incomes.first(where: { $0.id == t.incomeId }), Norm.matches(e.raw, i.matchers) else { return false }
+        // Quem paga pode ser o mesmo em duas entradas.
+        if let known = expectedIncome(in: incomes, raw: e.raw, day: e.day, value: e.amount) {
+            return known.id == i.id && (!i.varies || near(e.amount, t.amount, 15))
+        }
+        return e.amount.cents * 100 >= t.amount.cents * 40 && e.amount.cents * 100 <= t.amount.cents * 160
     }
 
     /// O mesmo gasto que já está aqui por outro caminho.
@@ -336,6 +362,33 @@ extension AppData {
                 transactions[i].question = transactions[i].id == first ? .split(count: group.count) : nil
             }
         }
+    }
+
+    // MARK: Recebi
+
+    public struct Noted: Equatable, Sendable {
+        public var transaction: Transaction
+        /// Mesmo valor: anotar de novo seria em dobro.
+        public var same: Bool
+    }
+
+    /// O que já está anotado e pode ser este mesmo recebimento.
+    public func noted(incomeId: String?, amount: Money, day: Day) -> Noted? {
+        let near = transactions.filter { !$0.isOut && $0.cardId == nil && $0.refundPairId == nil && !$0.ignored && abs($0.day.days(until: day)) <= 4 }
+        if let t = near.first(where: { $0.amount == amount && ($0.incomeId == incomeId || $0.incomeId == nil || incomeId == nil) }) { return Noted(transaction: t, same: true) }
+        return near.first { incomeId != nil && $0.incomeId == incomeId }.map { Noted(transaction: $0, same: false) }
+    }
+
+    /// Anota um dinheiro que caiu na conta antes de o banco mostrar. Conta no saldo e espera o banco confirmar.
+    @discardableResult
+    public mutating func receive(_ amount: Money, incomeId: String?, name: String = "", day: Day, at date: Date) -> Transaction? {
+        guard amount.cents > 0, noted(incomeId: incomeId, amount: amount, day: day)?.same != true else { return nil }
+        let i = incomes.first { $0.id == incomeId }, title = i?.name ?? (name.isEmpty ? "Recebimento" : name)
+        var t = Transaction(day: day, amount: amount, title: title, raw: Transaction.byHand, category: .renda, source: .aviso, edited: true, createdAt: date)
+        t.incomeId = i?.id
+        transactions.append(t)
+        transactions.sort { ($0.day, $0.createdAt, $0.id) > ($1.day, $1.createdAt, $1.id) }
+        return t
     }
 
     // MARK: Avisos do iPhone

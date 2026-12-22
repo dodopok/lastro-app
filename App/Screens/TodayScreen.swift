@@ -4,6 +4,7 @@ import SwiftUI
 struct TodayScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.openSheet) private var openSheet
     @Environment(\.zoom) private var zoom
 
     private var e: Engine { store.engine }
@@ -21,6 +22,7 @@ struct TodayScreen: View {
                            sub: plan?.done == true ? "Sobra prevista: \(BRL.rounded(e.forecast(e.next).left))" : "5 passos, já preenchidos",
                            symbol: "calendar.badge.checkmark") { router.cover = .preparar }
                         .zoomSource("preparar", in: zoom)
+                    NavRow(title: "Recebi", sub: "Salário ou outro dinheiro que já caiu na conta", symbol: "banknote") { openSheet(.recebi) }
                     NavRow(title: "Posso comprar?", sub: "Veja o efeito nos próximos meses", symbol: "plus.forwardslash.minus") { router.go(.comprar) }
                     NavRow(title: "Conselhos", sub: e.advice.first?.title ?? "Aparecem quando houver gastos", symbol: "lightbulb") { router.go(.conselhos) }
                 }
