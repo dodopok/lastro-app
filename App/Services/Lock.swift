@@ -6,13 +6,27 @@ import Observation
 @Observable
 final class Lock {
     private(set) var open = false
+    /// O último pedido terminou sem abrir. Só aí a tela mostra o botão.
+    private(set) var refused = false
     private var asking = false
+    private var left = false
 
-    func close() { if !asking { open = false } }
+    func close() {
+        left = true
+        if !asking { open = false }
+    }
+
+    /// Pede sozinho ao abrir. Depois de um cancelamento, espera o botão ou uma nova volta ao app.
+    func ask() async {
+        guard left || !refused else { return }
+        await unlock()
+    }
 
     func unlock() async {
         guard !open, !asking else { return }
         asking = true
+        left = false
+        refused = false
         defer { asking = false }
         let c = LAContext()
         guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
@@ -21,11 +35,15 @@ final class Lock {
             return
         }
         open = (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Ver seus valores no Lastro")) ?? false
+        refused = !open
     }
 
-    static func confirm(_ reason: String) async -> Bool {
+    /// Quem acabou de confirmar já pode ver: ligar o Face ID não pede de novo.
+    func confirm(_ reason: String) async -> Bool {
         let c = LAContext()
         guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
-        return (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+        guard (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true else { return false }
+        open = true
+        return true
     }
 }

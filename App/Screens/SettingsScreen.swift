@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(Lock.self) private var lock
     @Environment(\.openSheet) private var openSheet
     @State private var picking = false
     @State private var file: IncomingFile?
@@ -54,7 +55,7 @@ struct SettingsScreen: View {
             Block("App") {
                 NavRow(title: "Versão web", sub: store.server.map { store.serverError ?? "Ligada a \($0.host)" } ?? "Os mesmos dados no computador", symbol: "laptopcomputer.and.iphone") { router.go(.web) }
                 SwitchRow(title: "Face ID ao abrir", sub: "Esconde os valores na troca de apps", on: Binding(get: { d.settings.lock }, set: { on in
-                    Task { if await Lock.confirm("Mudar o Face ID do Lastro") { store.change { $0.settings.lock = on } } }
+                    Task { if await lock.confirm("Mudar o Face ID do Lastro") { store.change { $0.settings.lock = on } } }
                 }))
                 action("Importar extrato, fatura ou dados", "square.and.arrow.down") { picking = true }
                 action("Exportar tudo", "square.and.arrow.up") {
