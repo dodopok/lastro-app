@@ -171,7 +171,7 @@ function exportAll() {
 
 // MARK: Ajustes
 
-const DEVICE = { web: "Navegador", app: "App do iPhone", aviso: "Avisos pelo Atalhos" };
+const DEVICE = { web: "Navegador", app: "App do iPhone", aviso: "Avisos pelo Atalhos", fatura: "Faturas do Gmail" };
 
 function Devices() {
   const [list, setList] = useState([]), load = () => api("GET", "/api/aparelhos").then((r) => setList(r.list), (e) => say(e.message));
@@ -236,7 +236,7 @@ export function Settings() {
       <${NavRow} icon="parceiro" title=${d.partner ? partnerName() : "Dividir com alguém"} sub="Mesada, faturas e Pix em casal" onClick=${() => (d.partner ? go("parceiro") : openSheet("parceiro"))} />
       <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${d.cards.length === 1 ? "1 cartão" : `${d.cards.length} cartões`} onClick=${() => go("cartoes")} />
       ${d.incomes.length > 0 && html`<label class="row"><${Tile} icon="calendario" /><${Lines} title="O mês começa com" /><span class="field" style=${{ flex: "0 1 190px" }}><select value=${anchor()?.id} onChange=${(ev) => { const id = ev.currentTarget.value; change(null, (x) => { x.settings.anchorIncomeId = id; }); }}>${d.incomes.map((i) => html`<option key=${i.id} value=${i.id}>${i.name}</option>`)}</select></span></label>`}<//>
-    <${Block} title="Bancos"><${NavRow} icon="avisos" title="Gastos na hora" sub="Avisos do banco no iPhone" onClick=${() => go("avisos")} /><${NavRow} icon="bancos" title="Bancos e regras" sub=${d.rules.length === 1 ? "1 regra aprendida" : `${d.rules.length} regras aprendidas`} onClick=${() => go("bancos")} /><//></div>
+    <${Block} title="Bancos"><${NavRow} icon="avisos" title="Gastos na hora" sub="Avisos do banco no iPhone" onClick=${() => go("avisos")} /><${NavRow} icon="fatura" title="Faturas por e-mail" sub=${S.server.mail ? "Ligado" : "O código de cada conta, sem entrar no site"} onClick=${() => go("faturas")} /><${NavRow} icon="bancos" title="Bancos e regras" sub=${d.rules.length === 1 ? "1 regra aprendida" : `${d.rules.length} regras aprendidas`} onClick=${() => go("bancos")} /><//></div>
     <div><${Block} title="Avisos" top="16"><${Push} />
       <${SwitchRow} title="Lembretes" sub="Conferir à noite, preparar o mês e resumo de segunda" on=${d.settings.reminder} onChange=${(on) => change(null, (x) => { x.settings.reminder = on; })} />
       <${SwitchRow} title="Limites" sub="Quando uma categoria vai acabar ou passou" on=${d.settings.limitAlert} onChange=${(on) => change(null, (x) => { x.settings.limitAlert = on; })} /><//>

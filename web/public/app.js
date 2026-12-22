@@ -9,18 +9,19 @@ import { Pay } from "./screens/pay.js";
 import { Month, Prepare } from "./screens/month.js";
 import { Cards, Debt, Incomes, Limits, OneCard, Partner } from "./screens/money.js";
 import { Banks, Connect, Notices, Settings } from "./screens/banks.js";
+import { Invoices } from "./screens/mail.js";
 import { Door, Onboarding } from "./screens/start.js";
 import { Sheets } from "./screens/sheets.js";
 
 const SCREENS = {
   hoje: Today, extrato: ({ args }) => html`<${Statement} filter=${args[0]} month=${args[1]} />`, contas: Bills, mes: ({ args }) => html`<${Month} month=${args[0]} />`,
   conselhos: Advice, comprar: CanBuy, entradas: Incomes, parceiro: Partner, cartoes: Cards, cartao: ({ args }) => html`<${OneCard} id=${args[0]} />`, divida: ({ args }) => html`<${Debt} id=${args[0]} />`, limites: Limits,
-  avisos: Notices, bancos: Banks, conectar: Connect, ajustes: Settings, conferir: Review, preparar: Prepare, pagar: Pay,
+  avisos: Notices, bancos: Banks, conectar: Connect, ajustes: Settings, conferir: Review, preparar: Prepare, pagar: Pay, faturas: Invoices,
 };
 const TABS = [["hoje", "Hoje"], ["extrato", "Extrato"], ["contas", "Contas"], ["mes", "Mês"]];
 /** Em que aba do celular cada tela mora. */
-const HOME = { pagar: "contas", entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes", divida: "mes" };
-const NAMES = { pagar: "Pagar as contas", conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão", divida: "Dívida" };
+const HOME = { pagar: "contas", faturas: "contas", entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes", divida: "mes" };
+const NAMES = { pagar: "Pagar as contas", faturas: "Faturas por e-mail", conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão", divida: "Dívida" };
 
 function Side({ now }) {
   const n = S.engine.questions.length, item = (k, name, icon, count) => html`<a key=${k} href=${`#/${k}`} aria-current=${now === k ? "page" : null}><${Icon} name=${icon} />${name}${count > 0 && html`<span class="dot">${count}</span>`}</a>`;

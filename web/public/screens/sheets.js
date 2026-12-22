@@ -1,8 +1,8 @@
 // As folhas que abrem por cima: lançamento, conta, entrada, cartão, par, dinheiro, arquivo e confirmações.
-import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp, toPay } from "../kit.js";
+import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp } from "../kit.js";
 import { readPix, toCopy } from "../pix.js";
 import { PixForm } from "./pay.js";
-import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, say } from "../state.js";
+import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, payables, say } from "../state.js";
 import { BigMoney, CategoryChips, Chip, Chips, DayPicker, Field, Icon, MoneyField, Problem, RulePicker, Sheet, Switch, SwitchRow, Tip, fieldText, html, money, pieces, useState } from "../ui.js";
 
 const Label = ({ children }) => html`<p class="small strong soft" style=${{ marginBottom: "-6px" }}>${children}</p>`;
@@ -234,7 +234,7 @@ function Received() {
     <button class="big" disabled=${!amount || found?.same} onClick=${() => {
       change(`${income?.name ?? (name.trim() || "Recebimento")}: ${brl(amount)}`, (d) => { receive(d, { amount, incomeId: id, name: name.trim(), day }); });
       // Salário na conta: a hora de pagar é agora, antes de gastar.
-      if (income && toPay(S.engine).now.length) go("pagar");
+      if (income && payables().now.length) go("pagar");
       close();
     }}>${found && !found.same ? "Anotar mais um" : "Anotar"}</button>`}<//>`;
 }
