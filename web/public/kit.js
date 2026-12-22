@@ -388,13 +388,14 @@ export function understand(d, e) {
   return compact(t);
 }
 
-/** O que a pessoa anotou em "Recebi". Fica assim até o banco mostrar. */
+/** O que a pessoa anotou em "Recebi" ou em "Pagar as contas". Fica assim até o banco mostrar. */
 const BY_HAND = "ANOTADO À MÃO";
 export const isByHand = (t) => t.source === "aviso" && t.raw === BY_HAND;
 
 /** O que foi anotado em "Recebi" e agora chegou pelo banco. O valor digitado pode ser aproximado, então vale a entrada. */
 function handTwin(d, e, taken) {
-  if (!(e.amount > 0) || e.cardId) return -1;
+  if (e.cardId) return -1;
+  if (isOut(e)) return paidTwin(d, e, taken);
   let best = null;
   d.transactions.forEach((t, i) => {
     // Fim de semana com feriado empurra a data do banco em até 4 dias.
@@ -402,6 +403,20 @@ function handTwin(d, e, taken) {
     if (!isByHand(t) || taken.has(t.id) || gap > 4 || !(t.amount === e.amount || sameIncome(d, t, e))) return;
     const rank = (t.amount === e.amount ? 0 : 100) + gap;
     if (!best || rank < best.rank) best = { i, rank };
+  });
+  return best ? best.i : -1;
+}
+
+/** O que foi marcado em "Pagar as contas" e agora chegou pelo banco. Sem valor igual, só junta quando o nome é o da conta. */
+function paidTwin(d, e, taken) {
+  let best = null;
+  d.transactions.forEach((t, i) => {
+    const gap = Math.abs(daysUntil(t.day, e.day));
+    if (!isByHand(t) || !isOut(t) || taken.has(t.id) || gap > 4) return;
+    const named = matches(e.raw, d.bills.find((b) => b.id === t.billId)?.matchers), off = Math.abs(t.amount - e.amount);
+    if (off ? !named || !near(-e.amount, -t.amount, 35) : !named && isFlexible(identify(e.raw).category)) return;
+    const rank = [off ? 1 : 0, named ? 0 : 1, off, gap];
+    if (!best || rank.reduce((a, x, n) => a || x - best.rank[n], 0) < 0) best = { i, rank };
   });
   return best ? best.i : -1;
 }
@@ -434,11 +449,41 @@ export function receive(d, { amount, incomeId, name, day, at = new Date() }) {
   return t;
 }
 
+/** Marca uma conta como paga agora, com o valor que saiu. Desconta do saldo e espera o banco confirmar. */
+export function pay(d, { billId, month, amount, day, at = new Date() }) {
+  const b = d.bills.find((x) => x.id === billId);
+  if (!b || !(amount > 0)) return null;
+  const more = { title: b.name, category: b.cardId ? "fatura" : b.category, billId: b.id,
+    label: b.cardId ? label.fatura(b.cardId) : b.id === d.partner?.allowanceBillId ? label.mesada() : undefined };
+  // O aviso do banco pode ter chegado antes, sem dizer de que conta era.
+  let t = d.transactions.find((x) => x.amount === -amount && !x.billId && !x.cardId && !x.refundPairId && !x.ignored && x.source !== "manual" && !isFlexible(x.category) && Math.abs(daysUntil(x.day, day)) <= 1);
+  const old = t && { ...t };
+  if (t) {
+    Object.assign(t, compact(more), { edited: true });
+    delete t.question;
+  } else {
+    t = compact({ id: newId(), day, amount: -amount, raw: BY_HAND, source: "aviso", ignored: false, edited: true, createdAt: stamp(at), ...more });
+    d.transactions.push(t);
+    d.transactions.sort(newestFirst);
+  }
+  const e = new Engine(d, day), c = e.cycles.find((x) => x.key === month);
+  if (!c || e.state(b, c).kind === "paid") return t;
+  // O pagamento contaria para outro mês. Aí vale só a marca, como em Contas.
+  if (old) {
+    for (const k of Object.keys(t)) delete t[k];
+    Object.assign(t, old);
+  } else d.transactions = d.transactions.filter((x) => x !== t);
+  b.marks[month] = "paid";
+  return null;
+}
+
 /** O mesmo gasto que já está aqui por outro caminho. */
 function twin(d, e, taken) {
   let best = null;
   d.transactions.forEach((t, i) => {
     if (t.amount !== e.amount || taken.has(t.id)) return;
+    // A conta marcada como paga já teve a vez dela em paidTwin.
+    if (isByHand(t) && isOut(t)) return;
     // Dois lançamentos do mesmo banco são dois gastos, mesmo com valor igual.
     if (e.providerId && t.providerId && t.source === e.source) return;
     if (e.cardId && t.cardId && e.cardId !== t.cardId) return;
@@ -469,6 +514,8 @@ const letters = (s) => key(s).replace(/[^A-Z0-9]/g, "");
 /** Tira o que atrapalha as contas: regra larga demais e o que veio do arquivo e o banco repetiu com outra data. */
 export function repair(d) {
   d.rules = d.rules.filter((r) => !tooBroad(d, r.pattern, r.incoming));
+  // A conta marcada como paga que o banco mostrou com outro valor, e a pessoa disse depois de que conta era.
+  d.transactions = d.transactions.filter((t) => !(isByHand(t) && isOut(t) && t.billId && d.transactions.some((x) => x.billId === t.billId && x.source === "banco" && !x.ignored && Math.abs(daysUntil(x.day, t.day)) <= 4)));
   const taken = new Set(), gone = new Map();
   for (const t of d.transactions) {
     if (t.source !== "arquivo" || t.cardId || Math.abs(t.amount) < 100) continue;
@@ -1472,3 +1519,22 @@ const RANK = { banco: 3, arquivo: 2, aviso: 1, manual: 0 };
 const rank = (t) => (isByHand(t) ? 0.5 : RANK[t.source]);
 const stronger = (a, b) => (rank(b) > rank(a) ? b : a);
 const weaker = (a, b) => (stronger(a, b) === a ? b : a);
+
+// MARK: Pagar as contas
+
+/** O que dá para pagar agora, o que espera outro salário e o que já foi pago neste mês.
+ *  `soon` são as contas que o próximo salário paga, para deixar o Pix pronto antes. */
+export function toPay(e) {
+  const c = e.current, old = e.carried, one = (b, cycle) => ({ b, cycle, id: `${b.id}|${cycle.key}`, amount: e.billAmount(b, cycle), income: e.payer(b, cycle) });
+  const now = (old?.bills ?? []).map((b) => one(b, old.cycle)), later = new Map();
+  for (const x of e.open(c).map((b) => one(b, c))) {
+    if (x.amount <= 0) continue;
+    // Salário que não caiu segura as contas dele até três dias depois da data. Passou disso, é o registro que faltou.
+    const i = x.income, here = !i || e.receivedFrom(i, c) > 0 || daysUntil(e.payday(i, c), e.today) > 3;
+    if (here) now.push(x); else later.set(i, [...(later.get(i) ?? []), x]);
+  }
+  const paid = e.bills(c).filter((b) => e.state(b, c).kind === "paid").map((b) => ({ ...one(b, c), amount: e.state(b, c).amount, by: e.payments(b, c)[0] ?? null }));
+  const first = e.data.incomes.filter((i) => i.enabled && !i.variable && isActive(i, e.next.key) && e.payday(i, e.next) <= addDays(e.next.start, 1)).map((i) => i.id);
+  const soon = e.daysToNext <= 10 ? e.open(e.next).map((b) => one(b, e.next)).filter((x) => x.amount > 0 && first.includes(x.income?.id)) : [];
+  return { now, later: [...later].map(([income, list]) => ({ income, day: e.payday(income, c), list })), paid, soon };
+}

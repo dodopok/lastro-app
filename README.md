@@ -54,6 +54,12 @@ As contas existem num lugar só, `web/public/kit.js`. Corrigiu uma, ela vale na 
 `web/test/golden.json` guarda resultados conferidos, para nenhuma conta mudar sem querer. `App/Resources/exemplo.json` são os dados
 de exemplo do app: depois de mudar uma conta, rode `node tools/exemplo.js` em `web/`.
 
+## Pagar as contas
+
+No dia do salário, `#/pagar` mostra as contas dele uma por uma. Com a chave Pix guardada na conta, `web/public/pix.js` monta o copia
+e cola já com o valor do mês, no formato do Banco Central. O Lastro não move dinheiro: você cola no banco, confere o nome e confirma.
+"Já paguei" desconta do saldo na hora, e o banco confirma depois sem repetir.
+
 ## Como os gastos entram
 
 - **Na hora:** uma automação do Atalhos (iOS 27, gatilho Notificação) manda o aviso do banco para a ação "Anotar aviso do banco".

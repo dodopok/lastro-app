@@ -5,6 +5,7 @@ import { Icon, Toast, html, useEffect, useRef, useState } from "./ui.js";
 import { Advice, CanBuy, Today } from "./screens/today.js";
 import { Review } from "./screens/review.js";
 import { Bills, Statement } from "./screens/lists.js";
+import { Pay } from "./screens/pay.js";
 import { Month, Prepare } from "./screens/month.js";
 import { Cards, Debt, Incomes, Limits, OneCard, Partner } from "./screens/money.js";
 import { Banks, Connect, Notices, Settings } from "./screens/banks.js";
@@ -14,17 +15,17 @@ import { Sheets } from "./screens/sheets.js";
 const SCREENS = {
   hoje: Today, extrato: ({ args }) => html`<${Statement} filter=${args[0]} month=${args[1]} />`, contas: Bills, mes: ({ args }) => html`<${Month} month=${args[0]} />`,
   conselhos: Advice, comprar: CanBuy, entradas: Incomes, parceiro: Partner, cartoes: Cards, cartao: ({ args }) => html`<${OneCard} id=${args[0]} />`, divida: ({ args }) => html`<${Debt} id=${args[0]} />`, limites: Limits,
-  avisos: Notices, bancos: Banks, conectar: Connect, ajustes: Settings, conferir: Review, preparar: Prepare,
+  avisos: Notices, bancos: Banks, conectar: Connect, ajustes: Settings, conferir: Review, preparar: Prepare, pagar: Pay,
 };
 const TABS = [["hoje", "Hoje"], ["extrato", "Extrato"], ["contas", "Contas"], ["mes", "Mês"]];
 /** Em que aba do celular cada tela mora. */
-const HOME = { entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes", divida: "mes" };
-const NAMES = { conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão", divida: "Dívida" };
+const HOME = { pagar: "contas", entradas: "mes", parceiro: "mes", cartoes: "mes", cartao: "mes", divida: "mes" };
+const NAMES = { pagar: "Pagar as contas", conselhos: "Conselhos", comprar: "Posso comprar?", entradas: "Entradas", cartoes: "Cartões e dívidas", limites: "Limites", bancos: "Bancos e regras", avisos: "Gastos na hora", conectar: "Ligar o Meu Pluggy", ajustes: "Ajustes", conferir: "Conferir", preparar: "Preparar o mês", cartao: "Cartão", divida: "Dívida" };
 
 function Side({ now }) {
   const n = S.engine.questions.length, item = (k, name, icon, count) => html`<a key=${k} href=${`#/${k}`} aria-current=${now === k ? "page" : null}><${Icon} name=${icon} />${name}${count > 0 && html`<span class="dot">${count}</span>`}</a>`;
   return html`<nav class="side" aria-label="Menu"><span class="brand">Lastro</span>${item("hoje", "Hoje", "hoje")}${n > 0 && item("conferir", "Conferir", "certo", n)}${item("extrato", "Extrato", "extrato")}${item("contas", "Contas", "contas")}${item("mes", "Mês", "mes")}<hr />
-    ${item("comprar", "Posso comprar?", "comprar")}${item("conselhos", "Conselhos", "conselhos")}${item("limites", "Limites", "limites")}${item("entradas", "Entradas", "renda")}${S.data.partner && item("parceiro", partnerName(), "parceiro")}${item("cartoes", "Cartões e dívidas", "fatura")}<hr />
+    ${item("pagar", "Pagar as contas", "copiar")}${item("comprar", "Posso comprar?", "comprar")}${item("conselhos", "Conselhos", "conselhos")}${item("limites", "Limites", "limites")}${item("entradas", "Entradas", "renda")}${S.data.partner && item("parceiro", partnerName(), "parceiro")}${item("cartoes", "Cartões e dívidas", "fatura")}<hr />
     ${item("bancos", "Bancos e regras", "bancos")}${item("ajustes", "Ajustes", "ajustes")}
     <p class="state">${S.offline ? "Sem conexão" : S.saving || isDirty() ? "Gravando…" : "Tudo gravado"}</p></nav>`;
 }

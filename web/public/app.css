@@ -170,3 +170,8 @@ table { width: 100%; border-collapse: collapse; } th { font-weight: 500; font-si
   .narrow { max-width: 620px; } .alerts { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; } }
+
+/* Pagar as contas */
+.turn { padding: 20px; border-radius: 20px; background: #fff; display: flex; flex-direction: column; gap: 12px; } .turn > header { display: flex; align-items: center; gap: 12px; }
+.turn .value { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font: 800 38px/1.1 Display; letter-spacing: -.03em; } .turn .value .link { font: 600 15px Texto; letter-spacing: 0; margin-right: -8px; } .turn .field input { background: var(--ground); }
+.onlight .meter { background: var(--dark-line); } .onlight .meter i { background: #fff; }
