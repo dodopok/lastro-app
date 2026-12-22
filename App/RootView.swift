@@ -35,7 +35,7 @@ struct RootView: View {
         .overlay {
             if mustLock, !lock.open || phase != .active { LockCover().transition(.opacity) }
         }
-        .task(id: phase) { if phase == .active, mustLock { await lock.unlock() } }
+        .task(id: phase == .active && mustLock) { if phase == .active, mustLock { await lock.ask() } }
         .onOpenURL { url in
             do { incoming = IncomingFile(content: try AppStore.read(url)) } catch { store.say(error.localizedDescription) }
         }
@@ -103,7 +103,7 @@ private struct LockCover: View {
             Tone.petrol.ignoresSafeArea()
             VStack(spacing: 28) {
                 BalanceStrip(values: [62, 50, 40, 27, 15].map { Money(cents: $0) }, days: 5, height: 96, grow: false).frame(width: 120)
-                if phase == .active, !lock.open {
+                if phase == .active, lock.refused {
                     Button("Abrir com Face ID") { Task { await lock.unlock() } }
                         .buttonStyle(.big(.white, height: 50)).frame(width: 220)
                 }
