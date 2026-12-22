@@ -1,0 +1,18 @@
+# Xcode
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+.swiftpm/
+Packages/*/.build/
+*.xcresult
+App/Info.plist
+
+# Nunca versionar dados de verdade nem chaves
+*.lastro.json
+lastro-inicio*.json
+*.p8
+*.ofx
+
+.DS_Store

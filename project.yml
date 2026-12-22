@@ -1,0 +1,91 @@
+# Gere o projeto com `xcodegen` (brew install xcodegen). O .xcodeproj não é versionado.
+name: Lastro
+options:
+  bundleIdPrefix: dev.dodopok
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: pt-BR
+  createIntermediateGroups: true
+
+packages:
+  LastroKit:
+    path: Packages/LastroKit
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: $(LASTRO_TEAM_ID)
+
+targets:
+  Lastro:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: LastroKit
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Lastro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: pt-BR
+        CFBundleLocalizations: [pt-BR]
+        UILaunchScreen:
+          UIColorName: Petrol
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Light
+        ITSAppUsesNonExemptEncryption: false
+        NSFaceIDUsageDescription: "Para só você ver seus valores ao abrir o Lastro."
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [dev.dodopok.lastro.sync]
+        UIAppFonts:
+          - RedHatDisplay_700Bold.ttf
+          - RedHatDisplay_800ExtraBold.ttf
+          - RedHatText_500Medium.ttf
+          - RedHatText_600SemiBold.ttf
+          - RedHatText_700Bold.ttf
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Dados do Lastro, extrato ou fatura
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.json, public.comma-separated-values-text, dev.dodopok.lastro.ofx]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: dev.dodopok.lastro.ofx
+            UTTypeDescription: Extrato OFX
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [ofx]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dodopok.lastro
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+  # Abre cada tela com os dados de exemplo e tira uma foto.
+  LastroUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppTests]
+    dependencies:
+      - target: Lastro
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dodopok.lastro.uitests
+
+schemes:
+  Lastro:
+    build:
+      targets:
+        Lastro: all
+        LastroUITests: [test]
+    test:
+      targets: [LastroUITests]
+    archive:
+      config: Release

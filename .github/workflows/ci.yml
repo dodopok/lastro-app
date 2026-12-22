@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Servidor e versão web
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+        working-directory: web
+
+  regras:
+    name: Contas do app
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path Packages/LastroKit
+
+  app:
+    name: App e fotos das telas
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ferramentas
+        run: |
+          brew install xcodegen xcbeautify
+          xcodebuild -version
+      - run: xcodegen generate
+      - name: Compilar
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Lastro.xcodeproj -scheme Lastro -derivedDataPath build \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+      - name: Abrir as telas e fotografar
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -vE 'SE|mini|Max|Plus' | tail -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID" || true
+          xcodebuild test-without-building -project Lastro.xcodeproj -scheme Lastro -derivedDataPath build \
+            -destination "id=$ID" -resultBundlePath build/telas.xcresult | xcbeautify --renderer github-actions
+      - name: Separar as fotos
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/telas.xcresult --output-path build/fotos || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos
+          path: build/fotos
+          if-no-files-found: ignore

@@ -1,0 +1,67 @@
+# Cada mudança que entra no main vira uma versão no TestFlight.
+name: TestFlight
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  enviar:
+    name: Enviar para o TestFlight
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir os segredos
+        run: |
+          for n in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 TEAM; do
+            if [ -z "${!n}" ]; then echo "::error::Falta o segredo $n em Settings > Secrets and variables > Actions"; exit 1; fi
+          done
+      - run: brew install xcodegen xcbeautify
+      - run: swift test --package-path Packages/LastroKit
+      - run: xcodegen generate
+      - name: Chave da Apple
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
+      # O arquivo sai sem assinatura e a Apple assina na exportação. Assim nenhuma execução cria um certificado novo.
+      - name: Compilar
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Lastro.xcodeproj -scheme Lastro -destination 'generic/platform=iOS' \
+            -archivePath build/Lastro.xcarchive CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$TEAM" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" | xcbeautify --renderer github-actions
+      - name: Assinar e enviar
+        run: |
+          set -o pipefail
+          cat > build/export.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>testFlightInternalTestingOnly</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/Lastro.xcarchive -exportPath build/saida -exportOptionsPlist build/export.plist \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
