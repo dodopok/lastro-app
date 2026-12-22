@@ -1,0 +1,309 @@
+// O servidor do Lastro: entrega a versão web, guarda os dados e lê o Meu Pluggy algumas vezes por dia. Sem dependências.
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
+import { emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
+import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
+import { Store } from "./store.js";
+
+const slow = promisify(scrypt);
+const MAX_BODY = 12 * 1024 * 1024;
+const SYNC_EVERY = 6 * 3_600_000;
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+  ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
+const HEADERS = {
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "strict-transport-security": "max-age=31536000", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow",
+  "cross-origin-opener-policy": "same-origin", "permissions-policy": "camera=(), microphone=(), geolocation=()",
+};
+
+class Refusal extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const digest = (s) => createHash("sha256").update(String(s)).digest();
+const equal = (a, b) => timingSafeEqual(digest(a), digest(b));
+
+/** Segura quem fica tentando senha. Cinco erros por endereço, trinta no total, a cada quinze minutos. */
+class Gate {
+  constructor() { this.fails = []; }
+  check(ip) {
+    this.fails = this.fails.filter((f) => Date.now() - f.at < 900_000);
+    if (this.fails.length >= 30 || this.fails.filter((f) => f.ip === ip).length >= 5) throw new Refusal(429, "Muitas tentativas. Espere 15 minutos.");
+  }
+  fail(ip) { this.fails.push({ ip, at: Date.now() }); }
+  clear(ip) { this.fails = this.fails.filter((f) => f.ip !== ip); }
+}
+
+function loadFiles(dir, base = "") {
+  const out = new Map();
+  for (const f of readdirSync(dir, { withFileTypes: true })) {
+    const path = `${base}/${f.name}`;
+    if (f.isDirectory()) for (const [k, v] of loadFiles(join(dir, f.name), path)) out.set(k, v);
+    else {
+      const body = readFileSync(join(dir, f.name)), type = TYPES[extname(f.name)] ?? "application/octet-stream";
+      out.set(path, { body, type, etag: `"${digest(body).toString("base64url").slice(0, 22)}"`, gzip: /text|json|svg|ttf/.test(type) ? gzipSync(body) : null });
+    }
+  }
+  return out;
+}
+
+export function createLastro({ dir, secret, code, secure = true, fetcher = fetch }) {
+  const store = new Store(dir, secret), gate = new Gate(), files = loadFiles(fileURLToPath(new URL("./public", import.meta.url)));
+  let syncing = null;
+
+  /** Abre a versão mais nova, muda e grava só se algo mudou. Não tem espera no meio, então ninguém passa na frente. */
+  function change(body) {
+    const { data } = store.latest(), d = data ?? emptyData(), before = JSON.stringify(d);
+    body(d);
+    if (JSON.stringify(d) !== before) store.save(d);
+    return d;
+  }
+
+  function sync() {
+    const keys = store.get("pluggy");
+    if (!keys) throw new Refusal(409, "Ligue o Meu Pluggy primeiro.");
+    syncing ??= syncBanks({ client: new PluggyClient(keys, fetcher), items: keys.items, change })
+      .then((r) => {
+        store.set("sync", { at: new Date().toISOString(), error: r.error });
+        return r;
+      }, (e) => {
+        store.set("sync", { at: new Date().toISOString(), error: e instanceof PluggyError ? e.message : "Algo deu errado ao ler os bancos." });
+        throw e;
+      })
+      .finally(() => { syncing = null; });
+    return syncing;
+  }
+
+  const timer = setInterval(() => {
+    const last = store.get("sync");
+    if (store.get("pluggy") && (!last || Date.now() - Date.parse(last.at) > SYNC_EVERY)) Promise.resolve().then(sync).catch((e) => console.error("sync:", e.message));
+  }, 300_000);
+  timer.unref();
+
+  const status = () => {
+    const keys = store.get("pluggy"), last = store.get("sync");
+    return { rev: store.rev, pluggy: keys ? { items: keys.items, clientId: keys.clientId, at: last?.at ?? null, error: last?.error ?? null } : null,
+      notices: store.sessions().some((s) => s.kind === "aviso") };
+  };
+
+  async function hash(password, salt = randomBytes(16).toString("base64url")) {
+    return { salt, key: (await slow(password.normalize("NFC"), salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })).toString("base64url") };
+  }
+
+  async function checkPassword(password, ip) {
+    gate.check(ip);
+    const saved = store.get("password");
+    if (!saved || typeof password !== "string" || password.length > 200 || !equal((await hash(password, saved.salt)).key, saved.key)) {
+      gate.fail(ip);
+      throw new Refusal(401, "Senha errada.");
+    }
+    gate.clear(ip);
+  }
+
+  /** O código de início vale uma vez. Trocar o código no servidor permite criar outra senha. */
+  const codeOpen = () => !!code && store.get("code-used") !== digest(code).toString("hex");
+
+  const routes = {
+    "GET /api/inicio": { open: true, run: ({ session }) => ({ ready: !!store.get("password"), code: codeOpen(), signedIn: session?.kind === "web" }) },
+
+    "POST /api/criar": { open: true, async run({ body, ip, sign }) {
+      gate.check(ip);
+      if (!codeOpen() || !equal(String(body.code ?? "").trim().toUpperCase(), code.toUpperCase())) {
+        gate.fail(ip);
+        throw new Refusal(401, "Esse código não vale. Confira se copiou inteiro.");
+      }
+      if (typeof body.password !== "string" || body.password.length < 10 || body.password.length > 200) throw new Refusal(400, "A senha precisa de pelo menos 10 caracteres.");
+      store.set("password", await hash(body.password));
+      store.set("code-used", digest(code).toString("hex"));
+      store.dropAllSessions();
+      return sign("web", "Navegador");
+    } },
+
+    "POST /api/entrar": { open: true, async run({ body, ip, sign }) {
+      await checkPassword(body.password, ip);
+      // O app do iPhone guarda o código nas Chaves. O navegador recebe um cookie que a página não lê.
+      if (body.device) return { token: store.addSession("app", String(body.device).slice(0, 60)), ...status() };
+      return sign("web", "Navegador");
+    } },
+
+    "POST /api/sair": { run({ session, clear }) {
+      store.dropSession(session.hash);
+      clear();
+      return {};
+    } },
+
+    "GET /api/estado": { run: status },
+
+    "GET /api/dados": { run({ query }) {
+      const rev = store.rev;
+      return Number(query.get("rev")) === rev && rev > 0 ? { rev } : store.latest();
+    } },
+
+    "PUT /api/dados": { run({ body }) {
+      const mine = readData(body.data);
+      if (!mine || !Number.isInteger(body.base)) throw new Refusal(400, "Esses dados não são do Lastro.");
+      const now = store.latest();
+      if (JSON.stringify(now.data) === JSON.stringify(mine)) return { rev: now.rev };
+      if (body.base === now.rev || !now.data) return { rev: store.save(mine) };
+      const merged = mergeData(store.at(body.base) ?? emptyData(), mine, now.data);
+      return { rev: store.save(merged), data: merged };
+    } },
+
+    "POST /api/pluggy": { async run({ body }) {
+      const old = store.get("pluggy"), text = (x) => String(x ?? "").trim();
+      const items = (Array.isArray(body.items) ? body.items : []).map(text).filter(Boolean).slice(0, 30);
+      // Dá para trocar só os bancos sem colar o segredo de novo.
+      const keys = { clientId: text(body.clientId), clientSecret: text(body.clientSecret) || (old?.clientId === text(body.clientId) ? old.clientSecret : ""), items };
+      if (!keys.clientId || !keys.clientSecret || !items.length) throw new Refusal(400, "Faltou preencher um dos códigos.");
+      const client = new PluggyClient(keys, fetcher);
+      for (const id of items) await client.item(id);
+      store.set("pluggy", keys);
+      return { result: await sync(), ...status() };
+    } },
+
+    "DELETE /api/pluggy": { run() {
+      store.set("pluggy", null);
+      store.set("sync", null);
+      change((d) => {
+        d.items = [];
+        for (const a of d.accounts) delete a.itemId;
+      });
+      return status();
+    } },
+
+    "POST /api/sync": { run: async () => ({ result: await sync(), ...status() }) },
+
+    // Um código só para o Atalhos: serve para anotar gasto e para mais nada.
+    "POST /api/chave-avisos": { run() {
+      store.dropKind("aviso");
+      return { token: store.addSession("aviso", "Atalhos") };
+    } },
+    "DELETE /api/chave-avisos": { run() {
+      store.dropKind("aviso");
+      return {};
+    } },
+
+    "POST /api/aviso": { kinds: ["aviso", "app", "web"], run({ body }) {
+      const text = (x) => (typeof x === "string" ? x.trim().slice(0, 1000) : "");
+      let t = null;
+      if (text(body.valor)) {
+        const amount = parseLoose(text(body.valor));
+        if (!amount) throw new Refusal(400, "Não entendi o valor da compra.");
+        change((d) => { t = registerPurchase(d, amount, text(body.loja) || "Compra", text(body.cartao) || null); });
+      } else {
+        // Alguns bancos dizem "Compra aprovada" só no título.
+        const notice = [text(body.titulo), text(body.texto)].filter(Boolean).join(": ");
+        if (!notice) throw new Refusal(400, "Faltou o texto do aviso.");
+        change((d) => { t = registerNotice(d, notice); });
+      }
+      return { anotado: !!t };
+    } },
+
+    "GET /api/aparelhos": { run: ({ session }) => ({ list: store.sessions().map((s) => ({ id: s.hash.slice(0, 16), kind: s.kind, name: s.name, seen: s.seen, me: s.hash === session.hash })) }) },
+    "DELETE /api/aparelhos": { run({ query }) {
+      const s = store.sessions().find((x) => x.hash.slice(0, 16) === query.get("id"));
+      if (s) store.dropSession(s.hash);
+      return {};
+    } },
+
+    "POST /api/senha": { async run({ body, ip, sign }) {
+      await checkPassword(body.old, ip);
+      if (typeof body.password !== "string" || body.password.length < 10 || body.password.length > 200) throw new Refusal(400, "A senha precisa de pelo menos 10 caracteres.");
+      store.set("password", await hash(body.password));
+      store.dropAllSessions();
+      return sign("web", "Navegador");
+    } },
+
+    "DELETE /api/tudo": { async run({ body, ip }) {
+      await checkPassword(body.password, ip);
+      store.erase();
+      return {};
+    } },
+  };
+
+  const COOKIE = secure ? "__Host-lastro" : "lastro";
+  const cookie = (v, age) => `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? "; Secure" : ""}`;
+
+  async function readBody(req) {
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > MAX_BODY) throw new Refusal(413, "Arquivo grande demais.");
+      chunks.push(c);
+    }
+    if (!size) return {};
+    try {
+      const b = JSON.parse(Buffer.concat(chunks));
+      if (b && typeof b === "object") return b;
+    } catch { /* cai no erro abaixo */ }
+    throw new Refusal(400, "Não entendi o pedido.");
+  }
+
+  async function api(req, res, url) {
+    const route = routes[`${req.method} ${url.pathname}`];
+    if (!route) throw new Refusal(404, "Não existe.");
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    const fromCookie = (req.headers.cookie ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+    // O cabeçalho próprio impede que outro site mande pedidos com o seu cookie.
+    if (!bearer && req.method !== "GET" && req.headers["x-lastro"] !== "1") throw new Refusal(403, "Pedido recusado.");
+    const session = store.session(bearer ?? fromCookie);
+    if (!route.open && !(session && (route.kinds ?? ["web", "app"]).includes(session.kind))) throw new Refusal(401, "Entre de novo.");
+    // O Railway põe o endereço de quem chamou neste cabeçalho.
+    const ip = req.headers["x-real-ip"] ?? req.socket.remoteAddress;
+    const out = await route.run({
+      session, ip, query: url.searchParams, body: await readBody(req),
+      sign(kind, name) {
+        res.setHeader("set-cookie", cookie(store.addSession(kind, name), 180 * 86_400));
+        return status();
+      },
+      clear: () => res.setHeader("set-cookie", cookie("", 0)),
+    });
+    send(req, res, 200, Buffer.from(JSON.stringify(out)), "application/json", { "cache-control": "no-store" });
+  }
+
+  function send(req, res, code, body, type, headers = {}, gzip = body.length > 2000 ? gzipSync(body) : null) {
+    const zip = gzip && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "");
+    res.writeHead(code, { "content-type": type, "content-length": (zip ? gzip : body).length, vary: "accept-encoding", ...(zip && { "content-encoding": "gzip" }), ...headers });
+    res.end(req.method === "HEAD" ? undefined : zip ? gzip : body);
+  }
+
+  const http = createServer(async (req, res) => {
+    for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
+    try {
+      const url = new URL(req.url, "http://lastro");
+      if (url.pathname === "/saude") return send(req, res, 200, Buffer.from("ok"), "text/plain");
+      if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+      if (req.method !== "GET" && req.method !== "HEAD") throw new Refusal(405, "Não existe.");
+      const f = files.get(url.pathname === "/" ? "/index.html" : url.pathname);
+      if (!f) throw new Refusal(404, "Não existe.");
+      if (req.headers["if-none-match"] === f.etag) return res.writeHead(304, { etag: f.etag }).end();
+      return send(req, res, 200, f.body, f.type, { etag: f.etag, "cache-control": f.type === "font/ttf" ? "public, max-age=2592000" : "no-cache" }, f.gzip);
+    } catch (e) {
+      const known = e instanceof Refusal || e instanceof PluggyError;
+      if (!known) console.error(req.method, req.url?.split("?")[0], e.stack);
+      if (res.headersSent) return res.destroy();
+      return send(req, res, e instanceof Refusal ? e.status : known ? 502 : 500, Buffer.from(JSON.stringify({ error: known ? e.message : "Algo deu errado aqui. Tente de novo." })), "application/json");
+    }
+  });
+  http.on("close", () => {
+    clearInterval(timer);
+    store.close();
+  });
+  return http;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { LASTRO_SECRET, LASTRO_CODE, DATA_DIR = "./dados", PORT = "3000", LASTRO_INSECURE } = process.env;
+  const app = createLastro({ dir: DATA_DIR, secret: LASTRO_SECRET, code: LASTRO_CODE, secure: LASTRO_INSECURE !== "1" });
+  app.listen(Number(PORT), () => console.log(`Lastro na porta ${PORT}`));
+  for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => { app.close(() => process.exit(0)); app.closeIdleConnections(); });
+}
