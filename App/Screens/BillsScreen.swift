@@ -22,7 +22,7 @@ struct BillsScreen: View {
                     Text(open.isEmpty ? (store.data.bills.isEmpty ? "Nenhuma conta ainda" : "Tudo pago em \(c.name)")
                          : "\(open.count == 1 ? "1 conta" : "\(open.count) contas"), \(BRL.rounded(open.sum { e.amount(of: $0, in: c) }))")
                         .font(.display(22, bold: true)).foregroundStyle(.white).contentTransition(.numericText())
-                    Text(isNext ? "O que sai quando os próximos salários caírem." : "Marque o que já pagou. O banco confirma sozinho depois.")
+                    Text(isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois.")
                         .font(.body(15)).foregroundStyle(Tone.onDark)
                     Segments(options: [e.current.title, e.next.title], selected: isNext ? 1 : 0, dark: true) { i in
                         withAnimation(Motion.card) { showNext = i == 1 }
@@ -35,7 +35,7 @@ struct BillsScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(alignment: .bottom) { Tone.petrol.frame(height: 1400) }
 
-                ForEach(store.data.incomes) { i in group(i, open.filter { $0.incomeId == i.id }, c) }
+                ForEach(store.data.incomes.sorted { e.payday(of: $0, in: c) < e.payday(of: $1, in: c) }) { i in group(i, open.filter { $0.incomeId == i.id }, c) }
                 group(nil, open.filter { b in !store.data.incomes.contains { $0.id == b.incomeId } }, c)
 
                 if !done.isEmpty {
@@ -60,16 +60,13 @@ struct BillsScreen: View {
         if !bills.isEmpty {
             let total = bills.sum { e.amount(of: $0, in: c) }
             Block {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(i?.name ?? "Sem salário escolhido").font(.display(20)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text(BRL.format(total)).font(.body(17, .bold)).monospacedDigit().foregroundStyle(Tone.ink)
-                }
+                let count = "\(bills.count == 1 ? "1 conta" : "\(bills.count) contas"), \(BRL.format(total)) no total. "
+                Text(i.map { payWith($0.name) } ?? "Sem salário escolhido").font(.display(20)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
                 if let i {
                     let left = e.amount(of: i, in: c) - total
-                    Text(subtitle(i, c, left)).font(.body(14)).foregroundStyle(left.isNegative && isNext ? Tone.red : Tone.soft).padding(.top, 2).padding(.bottom, 12)
+                    Text(count + subtitle(i, c, left)).font(.body(14)).foregroundStyle(left.isNegative && isNext ? Tone.red : Tone.soft).padding(.top, 2).padding(.bottom, 12)
                 } else {
-                    Text("Toque numa conta pra dizer qual salário paga.").font(.body(14)).foregroundStyle(Tone.soft).padding(.top, 2).padding(.bottom, 12)
+                    Text(count + "Toque numa conta pra dizer qual salário paga.").font(.body(14)).foregroundStyle(Tone.soft).padding(.top, 2).padding(.bottom, 12)
                 }
                 ForEach(bills) { row($0, c) }
             }
@@ -79,8 +76,13 @@ struct BillsScreen: View {
 
     private func subtitle(_ i: Income, _ c: Cycle, _ left: Money) -> String {
         let day = e.payday(of: i, in: c)
-        guard isNext else { return e.received(i, in: c).cents > 0 ? "Já caiu." : "Cai em \(day.long)." }
-        return "Cai em \(day.long). " + (left.isNegative ? "Falta \(BRL.rounded(-left)) nesse salário." : "Cabe no salário e sobram \(BRL.rounded(left)).")
+        guard isNext else { return e.received(i, in: c).cents > 0 ? "O dinheiro já caiu." : "O dinheiro cai em \(day.long)." }
+        return "Caem \(BRL.rounded(e.amount(of: i, in: c))) em \(day.long) e " + (left.isNegative ? "faltam \(BRL.rounded(-left))." : "sobram \(BRL.rounded(left)).")
+    }
+
+    /// Deixa claro que o grupo é de contas, e não o valor do salário.
+    private func payWith(_ name: String) -> String {
+        name.hasPrefix("Salário") ? "Pagar com o s" + name.dropFirst() : "Pagar com " + name
     }
 
     private func row(_ b: Bill, _ c: Cycle) -> some View {
