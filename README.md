@@ -1,98 +1,36 @@
 # Lastro
 
-Orçamento pessoal para iOS 26, com SwiftUI e Liquid Glass e Supabase por trás.
-Seu mês inteiro, confirmado com o banco.
-
-- **Plano, arquitetura e roadmap:** [`docs/PLANO.md`](docs/PLANO.md)
-- **Design de referência:** [`docs/design/Lastro.dc.html`](docs/design/Lastro.dc.html) (abra no navegador)
+Orçamento pessoal: um número por dia, até o próximo salário. O mês começa quando o salário cai, os gastos chegam sozinhos
+e o app só pergunta o que não entendeu.
 
 ```
-Lastro/                 app SwiftUI (DesignSystem, Data, Features)
-LastroTests/            testes do app
-Packages/LastroKit/     domínio puro: dinheiro, meses, contas do mês, cores
-supabase/               migrations, testes de schema, edge functions
-project.yml             projeto Xcode (XcodeGen)
+App/                  app para iPhone (SwiftUI, iOS 26 ou mais novo)
+AppTests/             abre cada tela com dados de exemplo e fotografa
+Packages/LastroKit/   as contas: meses, avisos do banco, importação, previsão. Sem interface.
+project.yml           projeto do Xcode, gerado com XcodeGen
 ```
 
-## App
-
-Requer Xcode 26 e `brew install xcodegen`.
+## Rodar
 
 ```sh
+brew install xcodegen
 xcodegen generate
 open Lastro.xcodeproj
+swift test --package-path Packages/LastroKit   # só as contas, em segundos
 ```
 
-O projeto tem dois alvos: o app (`Lastro`) e a extensão de compartilhar
-(`LastroShare`). Os dois usam o App Group `group.app.lastro` para a caixa de
-entrada de recibos. Num aparelho, ative App Groups para os dois bundle ids no
-seu time (o simulador não exige).
+## Como os gastos entram
 
-Sem configurar nada, o app abre em **modo demo**: os dados do protótipo ficam em
-memória, sem login e sem rede. Para usar o Supabase:
+- **Na hora:** uma automação do Atalhos (iOS 27, gatilho Notificação) manda o aviso do banco para a ação "Anotar aviso do banco".
+  Compras por aproximação usam o gatilho Carteira e a ação "Anotar compra da Carteira".
+- **Uma vez por dia:** o Meu Pluggy confirma os avisos e completa o que faltou, sem repetir.
+- **À mão:** extrato em OFX ou CSV, e gasto em dinheiro.
 
-```sh
-cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig
-# preencha SUPABASE_URL, SUPABASE_ANON_KEY e LASTRO_TEAM_ID
-xcodegen generate
-```
+## TestFlight
 
-Testes do domínio (rodam em segundos, sem simulador):
+Tudo que entra no `main` vira uma versão nova (`.github/workflows/testflight.yml`). Precisa destes segredos no repositório:
+`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` e `APPLE_TEAM_ID`.
 
-```sh
-swift test --package-path Packages/LastroKit
-```
+## Privacidade
 
-## Backend (Supabase)
-
-```sh
-supabase start                 # sobe local (Docker)
-supabase db reset              # aplica as migrations
-supabase functions serve       # edge functions locais
-```
-
-Os testes de schema rodam em qualquer Postgres 16, sem Docker e sem Supabase CLI:
-
-```sh
-supabase/tests/run.sh
-```
-
-Edge functions (Deno):
-
-```sh
-cd supabase/functions && deno test _shared/ && deno check */index.ts
-```
-
-Segredos das functions (`supabase secrets set …`). **Nunca** coloque isso no app nem no git:
-
-| Variável | Para quê |
-| --- | --- |
-| `PAYMENT_PROVIDER` | `sandbox` (padrão; não move dinheiro) |
-| `CRON_SECRET` | protege `/piloto`, chamado pelo cron |
-| `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` | Open Finance (painel da Pluggy → Applications) |
-| `PLUGGY_WEBHOOK_SECRET` | segredo na URL do webhook da Pluggy (gere um aleatório) |
-| `PLUGGY_SANDBOX` | `true` mostra os bancos de teste da Pluggy no widget |
-
-### Ligando a Pluggy
-
-```sh
-supabase link --project-ref SEU-PROJETO
-supabase db push                                   # migrations (inclui bank_*)
-supabase secrets set \
-  PLUGGY_CLIENT_ID=... PLUGGY_CLIENT_SECRET=... \
-  PLUGGY_WEBHOOK_SECRET=$(openssl rand -hex 24) PLUGGY_SANDBOX=true
-supabase functions deploy pluggy pluggy-webhook
-```
-
-O webhook é registrado sozinho em cada conexão (vai no connect token), então não
-precisa configurar nada no painel da Pluggy. No app: Ajustes → Bancos conectados →
-Conectar banco. Com `PLUGGY_SANDBOX=true`, use o conector "Pluggy Bank" (usuário
-`user-ok`, senha `password-ok`) para testar sem banco de verdade.
-
-Se você já conectou o banco pelo **painel da Pluggy**, não precisa conectar de
-novo: em Bancos, toque em "Já conectei no painel da Pluggy" e cole o ID do item.
-O servidor só adota item sem dono (ou que já é seu). Ele grava você como dono,
-liga o webhook e importa o mês corrente.
-
-Para ligar o login com Apple no projeto Supabase, vá em Authentication → Providers →
-Apple e use o bundle id `app.lastro.ios`.
+Este repositório é público. Dados de verdade, arquivos de início e chaves nunca entram aqui: os exemplos são inventados.

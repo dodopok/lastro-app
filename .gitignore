@@ -7,15 +7,12 @@ build/
 .swiftpm/
 Packages/*/.build/
 *.xcresult
+App/Info.plist
 
-# Segredos
-Config/Secrets.xcconfig
-supabase/.env
-supabase/.temp/
-supabase/functions/.env
+# Nunca versionar dados de verdade nem chaves
+*.lastro.json
+lastro-inicio*.json
+*.p8
+*.ofx
 
-# Diversos
 .DS_Store
-node_modules/
-Lastro/Info.plist
-LastroShare/Info.plist

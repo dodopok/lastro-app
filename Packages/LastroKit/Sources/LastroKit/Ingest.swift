@@ -164,6 +164,13 @@ extension AppData {
             return t
         }
 
+        // Saque muda de lugar. O gasto é o que a pessoa anotar em dinheiro.
+        if out, key.contains("SAQUE") {
+            t.title = "Saque em dinheiro"
+            t.category = .proprias
+            return t
+        }
+
         // 6. O resto.
         if !out {
             if key.contains("ESTORNO") || key.contains("DEVOLV") || key.contains("AJUSTE") || e.cardId != nil {

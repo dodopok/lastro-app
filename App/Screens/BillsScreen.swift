@@ -1,0 +1,184 @@
+import LastroKit
+import SwiftUI
+
+struct BillsScreen: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSheet) private var openSheet
+    /// Vazio escolhe sozinho: o mês atual enquanto houver conta aberta.
+    @State private var showNext: Bool?
+
+    private var e: Engine { store.engine }
+    private var isNext: Bool { showNext ?? e.open(in: e.current).isEmpty }
+    private var cycle: Cycle { isNext ? e.next : e.current }
+
+    var body: some View {
+        let c = cycle
+        let open = isNext ? store.data.bills.filter { $0.marks[c.key] != .skipped } : e.open(in: c)
+        let done = isNext ? [] : store.data.bills.filter { e.state(of: $0, in: c) != .open }
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(open.isEmpty ? (store.data.bills.isEmpty ? "Nenhuma conta ainda" : "Tudo pago em \(c.name)")
+                         : "\(open.count == 1 ? "1 conta" : "\(open.count) contas"), \(BRL.rounded(open.sum { e.amount(of: $0, in: c) }))")
+                        .font(.display(22, bold: true)).foregroundStyle(.white).contentTransition(.numericText())
+                    Text(isNext ? "O que sai quando os próximos salários caírem." : "Marque o que já pagou. O banco confirma sozinho depois.")
+                        .font(.body(15)).foregroundStyle(Tone.onDark)
+                    Segments(options: [e.current.title, e.next.title], selected: isNext ? 1 : 0, dark: true) { i in
+                        withAnimation(Motion.card) { showNext = i == 1 }
+                    }
+                    .padding(.top, 12)
+                }
+                .monospacedDigit()
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .bottom) { Tone.petrol.frame(height: 1400) }
+
+                ForEach(store.data.incomes) { i in group(i, open.filter { $0.incomeId == i.id }, c) }
+                group(nil, open.filter { b in !store.data.incomes.contains { $0.id == b.incomeId } }, c)
+
+                if !done.isEmpty {
+                    Block("Já resolvidas") { ForEach(done) { row($0, c) } }
+                }
+                Block(top: 16) { AddRow(title: "Outra conta") { openSheet(.conta(nil)) } }
+            }
+            .padding(.bottom, 40)
+        }
+        .background(Tone.ground)
+        .navigationTitle("Contas")
+        .toolbarBackground(Tone.petrol, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Nova conta", systemImage: "plus") { openSheet(.conta(nil)) } }
+        }
+    }
+
+    @ViewBuilder
+    private func group(_ i: Income?, _ bills: [Bill], _ c: Cycle) -> some View {
+        if !bills.isEmpty {
+            let total = bills.sum { e.amount(of: $0, in: c) }
+            Block {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(i?.name ?? "Sem salário escolhido").font(.display(20)).foregroundStyle(Tone.ink).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Text(BRL.format(total)).font(.body(17, .bold)).monospacedDigit().foregroundStyle(Tone.ink)
+                }
+                if let i {
+                    let left = e.amount(of: i, in: c) - total
+                    Text(subtitle(i, c, left)).font(.body(14)).foregroundStyle(left.isNegative && isNext ? Tone.red : Tone.soft).padding(.top, 2).padding(.bottom, 12)
+                } else {
+                    Text("Toque numa conta pra dizer qual salário paga.").font(.body(14)).foregroundStyle(Tone.soft).padding(.top, 2).padding(.bottom, 12)
+                }
+                ForEach(bills) { row($0, c) }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func subtitle(_ i: Income, _ c: Cycle, _ left: Money) -> String {
+        let day = e.payday(of: i, in: c)
+        guard isNext else { return e.received(i, in: c).cents > 0 ? "Já caiu." : "Cai em \(day.long)." }
+        return "Cai em \(day.long). " + (left.isNegative ? "Falta \(BRL.rounded(-left)) nesse salário." : "Cabe no salário e sobram \(BRL.rounded(left)).")
+    }
+
+    private func row(_ b: Bill, _ c: Cycle) -> some View {
+        let state = e.state(of: b, in: c)
+        return HStack(spacing: 0) {
+            Button { openSheet(.conta(b.id)) } label: {
+                Row {
+                    IconTile(symbol: b.cardId == nil ? b.category.symbol : "creditcard")
+                    TwoLines(title: b.name, sub: sub(b, state))
+                    Amount(amount(b, state, c), color: state == .open ? Tone.ink : Tone.muted)
+                }
+            }
+            .buttonStyle(.press)
+            if !isNext { PayCheck(paid: state != .open, locked: isBankPaid(state)) { toggle(b, state, c) }.accessibilityLabel(state == .open ? "Marcar \(b.name) como paga" : "Reabrir \(b.name)") }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func isBankPaid(_ s: Engine.BillState) -> Bool {
+        if case .paid(_, let day) = s { return day != nil }
+        return false
+    }
+
+    private func amount(_ b: Bill, _ s: Engine.BillState, _ c: Cycle) -> String {
+        if case .paid(let m, _) = s { return BRL.format(m) }
+        return BRL.format(e.amount(of: b, in: c))
+    }
+
+    private func sub(_ b: Bill, _ s: Engine.BillState) -> String {
+        switch s {
+        case .paid(_, let day?): return "Paga em \(day.long)"
+        case .paid(_, nil): return "Você marcou como paga"
+        case .skipped: return "Pulada neste mês"
+        case .open:
+            if let n = b.note { return n }
+            guard let (m, when) = e.lastPaid(b) else { return "Ainda não apareceu no banco" }
+            return "Em \(when.name): \(BRL.format(m))"
+        }
+    }
+
+    private func toggle(_ b: Bill, _ s: Engine.BillState, _ c: Cycle) {
+        store.change(s == .open ? "\(b.name): paga" : "\(b.name) voltou pra lista") { d in
+            guard let i = d.bills.firstIndex(where: { $0.id == b.id }) else { return }
+            d.bills[i].marks[c.key] = s == .open ? .paid : nil
+        }
+    }
+}
+
+/// Bolinha de marcar, com um pulo quando vira paga.
+private struct PayCheck: View {
+    var paid: Bool
+    var locked: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: paid ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 24))
+                .foregroundStyle(paid ? Tone.petrol : Tone.field)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: paid)
+                .frame(width: 44, height: 44)
+        }
+        .padding(.trailing, -10)
+        .disabled(locked)
+        .sensoryFeedback(.success, trigger: paid) { $1 }
+    }
+}
+
+/// Escolha entre poucos, com o fundo que desliza.
+struct Segments: View {
+    var options: [String]
+    var selected: Int
+    var dark = false
+    var pick: (Int) -> Void
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                Button { pick(i) } label: {
+                    Text(options[i]).font(.body(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .foregroundStyle(i == selected ? (dark ? Tone.ink : .white) : (dark ? .white : Tone.ink))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .padding(.horizontal, 4)
+                        .background {
+                            if i == selected {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(dark ? .white : Tone.petrol).matchedGeometryEffect(id: "on", in: ns)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(i == selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(dark ? Tone.darkTile : Tone.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .animation(Motion.card, value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
+    }
+}

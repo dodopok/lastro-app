@@ -12,6 +12,8 @@ struct NoticeTests {
         ("Você recebeu um Pix de R$ 300,00 de Ana Souza.", 30_000, "Ana Souza"),
         ("Compra de R$ 25,90 APROVADA em UBER *TRIP para o cartão com final 9876", -2590, "UBER *TRIP"),
         ("Estorno de R$ 40,00 em AMAZON BR", 4000, "AMAZON BR"),
+        ("Compra aprovada: R$ 72,57 em IFD*CANTINA", -7257, "IFD*CANTINA"),
+        ("Pix recebido: Ana Souza enviou R$ 80,00 para você", 8000, "Ana Souza"),
     ])
     func le(_ text: String, _ cents: Int, _ party: String) throws {
         let n = try #require(NoticeParser.parse(text))

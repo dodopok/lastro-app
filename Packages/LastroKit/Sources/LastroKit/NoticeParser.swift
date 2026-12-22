@@ -53,6 +53,11 @@ public enum NoticeParser {
     /// O texto antes do título costuma ser "Compra aprovada"; o nome vem depois de "em", "para" ou "de".
     static func party(in text: String, kind: Notice.Kind) -> String {
         let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // "Ana Souza enviou R$ 80,00 para você": o nome vem antes do verbo.
+        if kind == .pixRecebido, let r = flat.range(of: #"(?i)[^:.!]+(?=\s+(?:te\s+)?(?:enviou|mandou|transferiu)\b)"#, options: .regularExpression) {
+            let name = flat[r].trimmingCharacters(in: .whitespaces)
+            if name.count >= 2 { return name }
+        }
         let connectors = kind == .pixRecebido ? ["de", "por"] : ["em", "no estabelecimento", "na loja", "para", "pra", "a", "de"]
         for c in connectors {
             // O nome termina em data, hora, cartão, ponto final ou fim do texto.

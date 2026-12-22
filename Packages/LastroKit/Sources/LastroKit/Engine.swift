@@ -119,7 +119,8 @@ public struct Engine: Sendable {
         let accounts = data.accounts.filter { $0.kind == .conta }
         let read = accounts.map(\.balanceAt).max()
         let after = data.transactions.filter { t in
-            guard t.cardId == nil, !t.ignored, t.source == .aviso || t.source == .manual else { return false }
+            // Gasto em dinheiro sai da carteira, não da conta.
+            guard t.cardId == nil, !t.ignored, t.source == .aviso else { return false }
             return read.map { t.createdAt > $0 } ?? true
         }
         return accounts.sum(\.balance) + after.sum(\.amount)
@@ -127,7 +128,7 @@ public struct Engine: Sendable {
 
     /// Saldo no fim de cada dia do mês, contado de trás para a frente.
     public func balances(in c: Cycle) -> [Money] {
-        let account = data.transactions.filter { $0.cardId == nil }
+        let account = data.transactions.filter { $0.cardId == nil && $0.source != .manual }
         let byDay = Dictionary(grouping: account, by: \.day).mapValues { $0.sum(\.amount) }
         var value = balance, out: [Money] = []
         var d = max(today, c.end)

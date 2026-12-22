@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches-ignore: [main]
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   regras:
-    name: Regras (LastroKit)
+    name: Contas do app
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
@@ -21,19 +22,34 @@ jobs:
       - run: swift test --package-path Packages/LastroKit
 
   app:
-    name: App e telas
+    name: App e fotos das telas
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Ferramentas
         run: |
           brew install xcodegen xcbeautify
           xcodebuild -version
-          xcrun simctl list devices available | head -30
       - run: xcodegen generate
       - name: Compilar
         run: |
           set -o pipefail
-          xcodebuild build -project Lastro.xcodeproj -scheme Lastro \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | xcbeautify
+          xcodebuild build-for-testing -project Lastro.xcodeproj -scheme Lastro -derivedDataPath build \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+      - name: Abrir as telas e fotografar
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -vE 'SE|mini|Max|Plus' | tail -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID" || true
+          xcodebuild test-without-building -project Lastro.xcodeproj -scheme Lastro -derivedDataPath build \
+            -destination "id=$ID" -resultBundlePath build/telas.xcresult | xcbeautify --renderer github-actions
+      - name: Separar as fotos
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/telas.xcresult --output-path build/fotos || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos
+          path: build/fotos
+          if-no-files-found: ignore
