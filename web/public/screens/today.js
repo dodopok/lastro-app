@@ -1,5 +1,5 @@
 // Hoje, Conselhos e Posso comprar?
-import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, round, short, sum } from "../kit.js";
+import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, markPaid, round, short, sum } from "../kit.js";
 import { S, billOf, change, go, incomeOf, limit, openSheet, payables } from "../state.js";
 import { BigMoney, Block, CategoryRow, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, Strip, html, useState } from "../ui.js";
 
@@ -18,9 +18,9 @@ const BROKEN = ["LOGIN_ERROR", "OUTDATED", "WAITING_USER_INPUT"];
 
 /** O que tem prazo. Cada um traz o que fazer e some quando está resolvido. */
 function Alert({ a }) {
-  const bill = billOf(a.billId);
+  const e = S.engine, bill = billOf(a.billId);
   return html`<article class=${`alert${a.kind === "late" || a.kind === "short" ? " hot" : ""}`}><h3>${a.title}</h3><p class="soft">${a.body}</p>
-    ${bill && html`<div class="two"><button class="big quiet" onClick=${() => change(`${bill.name}: paga`, (d) => { d.bills.find((b) => b.id === bill.id).marks[a.month] = "paid"; })}>Já paguei</button><button class="big plain" onClick=${() => openSheet("conta", bill.id)}>Ver a conta</button></div>`}
+    ${bill && html`<div class="two"><button class="big quiet" onClick=${() => change(`${bill.name}: paga`, (d) => { markPaid(d, bill.id, a.month, { day: e.today }); })}>Já paguei</button><button class="big plain" onClick=${() => openSheet("conta", bill.id)}>Ver a conta</button></div>`}
     ${a.kind === "pace" && html`<button class="big quiet" onClick=${() => go(`extrato/${a.category}`)}>Ver os gastos</button>`}</article>`;
 }
 

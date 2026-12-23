@@ -55,6 +55,12 @@ export class Store {
     return r ? this.open(r.value) : null;
   }
 
+  /** A última versão antes deste dia e todas as que vieram depois, da mais velha para a mais nova. Abre uma por vez. */
+  *since(day) {
+    const from = `${day}T03:00:00.000Z`, first = this.db.prepare("SELECT max(rev) AS rev FROM docs WHERE at < ?").get(from).rev ?? 0;
+    for (const { rev, at } of this.db.prepare("SELECT rev, at FROM docs WHERE rev >= ? ORDER BY rev").all(first)) yield { rev, at, data: this.at(rev) };
+  }
+
   save(data, now = new Date()) {
     const { lastInsertRowid } = this.db.prepare("INSERT INTO docs (at, value) VALUES (?, ?)").run(now.toISOString(), this.seal(data));
     const rev = Number(lastInsertRowid), limit = new Date(now - DAYS * 86_400_000).toISOString();

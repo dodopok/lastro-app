@@ -124,3 +124,42 @@ test("a conta que ficou do mês passado é paga no mês dela", () => {
   const { now } = k.toPay(engine(d, day));
   assert.deepEqual(now.map((x) => x.cycle.key), ["2027-01"]);
 });
+
+/** O salário do dia 29 caiu no dia 23, com uma parcela atrasada e outra que vence no dia 24. */
+function early() {
+  const d = make(), day = "2026-12-23", loan = (id, amount, dueDay) => bill(id, id, amount, { category: "dividas", matchers: [], dueDay, itemsFrom: "2026-12", items: [{ id: `${id}-1`, title: "Parcela", amount, count: 10, first: "2026-10" }] });
+  d.transactions = [];
+  d.bills = [loan("sete", 30_000, 7), loan("vinte", 40_000, 24)];
+  d.accounts[0] = { ...d.accounts[0], balance: 5_000, balanceAt: "2026-12-21T20:00:00Z" };
+  k.receive(d, { amount: 1_000_000, incomeId: "a", day, at: new Date("2026-12-23T12:00:00Z") });
+  return { d, day, at: new Date("2026-12-23T13:00:00Z") };
+}
+
+test("já paguei, na tela Hoje, sai do salário que acabou de cair", () => {
+  const { d, day, at: when } = early(), was = { balance: engine(d, day).balance, safe: engine(d, day).safe };
+  assert.deepEqual(engine(d, day).alerts.filter((a) => a.billId).map((a) => [a.billId, a.month]), [["sete", "2026-12"], ["vinte", "2026-12"]]);
+  for (const id of ["sete", "vinte"]) k.markPaid(d, id, "2026-12", { day, at: when });
+  const e = engine(d, day);
+  assert.equal(e.balance, was.balance - 70_000);
+  assert.equal(e.safe.perDay, was.safe.perDay);
+  assert.equal(e.transactions(e.current).filter(k.isOut).length, 2);
+  assert.equal(e.carried, null);
+  assert.deepEqual(e.open(e.current).map((b) => b.id), ["sete", "vinte"]);
+  // O banco mostra depois, sem o nome da conta: junta, e não desconta de novo.
+  k.ingest(d, [bank("2026-12-23", -30_000, "PIX ENVIADO BANCO EXEMPLO"), bank("2026-12-24", -40_000, "PAGAMENTO DE BOLETO EXEMPLO")]);
+  assert.deepEqual(d.transactions.filter(k.isOut).map((t) => [t.billId, t.amount, t.source]).sort(), [["sete", -30_000, "banco"], ["vinte", -40_000, "banco"]]);
+});
+
+test("marcar de novo não desconta duas vezes, e desmarcar devolve", () => {
+  const { d, day, at: when } = early(), { balance } = engine(d, day);
+  k.markPaid(d, "sete", "2026-12", { day, at: when });
+  k.markPaid(d, "sete", "2026-12", { day, at: when });
+  assert.equal(engine(d, day).balance, balance - 30_000);
+  k.unmarkPaid(d, "sete", "2026-12", day);
+  assert.equal(engine(d, day).balance, balance);
+  assert.deepEqual(engine(d, day).carried.bills.map((b) => b.id), ["sete", "vinte"]);
+  // Mês que ainda não chegou fica só com a marca.
+  k.markPaid(d, "sete", "2027-02", { day, at: when });
+  assert.equal(engine(d, day).balance, balance);
+  assert.equal(d.bills[0].marks["2027-02"], "paid");
+});
