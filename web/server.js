@@ -6,8 +6,8 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import { Engine, dayOf, emptyData, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
-import { ACTIONS, Problem, QUESTIONS, applyPatch } from "./actions.js";
+import { Engine, dayOf, emptyData, markPaid, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
+import { ACTIONS, Problem, QUESTIONS, applyPatch, payMarked } from "./actions.js";
 import { accountKey, addInvoice, linkInvoice, readInvoice, useInvoice } from "./faturas.js";
 import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
 import { bundle, deliver, makeKeys, notesFor, readSubscription } from "./push.js";
@@ -72,6 +72,28 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     return d;
   }
 
+  /** Até 23/12/2026, "Já paguei" fora da tela de pagar só marcava a conta, e o dinheiro não saía do saldo.
+   *  Acerta uma vez o que foi marcado depois do último salário, no dia em que a pessoa marcou. */
+  function payOldMarks() {
+    const { data } = store.latest();
+    if (!data || store.get("marcas-pagas")) return;
+    const e = new Engine(data, dayOf(new Date())), c = e.current, found = [];
+    const left = !c.received ? [] : [e.before(c), c].filter(Boolean).flatMap((x) => data.bills.filter((b) => b.marks[x.key] === "paid" && !e.payments(b, x).length).map((b) => ({ billId: b.id, month: x.key })));
+    const has = (d, x) => d.bills.find((b) => b.id === x.billId)?.marks[x.month] === "paid";
+    let old = null;
+    if (left.length) {
+      for (const v of store.since(c.start)) {
+        // Marca que já existia antes do salário fica como está: aquele dinheiro saiu do mês anterior.
+        const paidNow = old && old.transactions.some((t) => t.incomeId && t.day === c.start);
+        for (const x of left) if (paidNow && has(v.data, x) && !has(old, x)) x.at = v.at;
+        old = v.data;
+      }
+      found.push(...left.filter((x) => x.at));
+    }
+    change((d) => { for (const x of found) markPaid(d, x.billId, x.month, { day: dayOf(new Date(x.at)), at: new Date(x.at) }); });
+    store.set("marcas-pagas", { at: new Date().toISOString(), count: found.length });
+  }
+
   function sync() {
     const keys = store.get("pluggy");
     if (!keys) throw new Refusal(409, "Ligue o Meu Pluggy primeiro.");
@@ -114,6 +136,8 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     return fresh.length;
   }
   const tellOnce = (now) => (telling ??= tell(now).finally(() => { telling = null; }));
+
+  try { payOldMarks(); } catch (e) { console.error("marcas:", e.message); }
 
   const timer = setInterval(() => {
     tellOnce().catch((e) => console.error("avisos:", e.message));
@@ -236,6 +260,7 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       if (action !== undefined && !Object.hasOwn(ACTIONS, action)) throw new Refusal(400, "Esta versão da web ainda não sabe fazer isso.");
       return changeSafely((d) => {
         if (patch) applyPatch(d, patch);
+        if (patch && action === undefined) payMarked(d, patch, dayOf(new Date()));
         return action === undefined ? null : ACTIONS[action](d, args ?? {});
       });
     } },

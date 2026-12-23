@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { ACTIONS, Problem, applyPatch } from "../actions.js";
-import { Engine, addDays, dayOf, emptyData } from "../public/kit.js";
+import { Engine, addDays, dayOf, emptyData, isOut, receive, rule } from "../public/kit.js";
 import { createLastro } from "../server.js";
+import { Store } from "../store.js";
 import { FILE, example } from "../tools/exemplo.js";
 import { makeView } from "../view.js";
 
@@ -211,4 +212,44 @@ test("a fatura do e-mail entra na leitura com o código dela, e avisa uma vez", 
   assert.equal(v.news.filter((n) => n.key.endsWith("fatura-f2")).length, 0);
   const x = v.pay.soon.find((p) => p.bill === b.id);
   assert.deepEqual([x.amount, x.code, x.kind, x.withAmount], [f.amount, f.code, "boleto", false]);
+});
+
+test("a marca que o app manda vira a saída do dinheiro", async () => {
+  const d = demo(), id = "conta-marca";
+  d.bills.push({ id, name: "Bia", category: "familia", amount: 5000, matchers: ["BIA"], marks: {} });
+  const { rev } = (await call("GET", "/api/app")).body;
+  await call("PUT", "/api/dados", { base: rev, data: d });
+  const was = (await call("GET", "/api/app")).body.view, month = was.cycles[was.now].key;
+  const r = await change({ patch: [{ path: ["bills", id, "marks", month], value: "paid" }] });
+  assert.equal(r.view.balance, was.balance - 5000);
+  assert.equal(r.view.months[month].bills[id].state, "paid");
+  const back = (await call("POST", "/api/app/desfazer", { before: r.before, after: r.rev })).body;
+  assert.deepEqual([back.view.balance, back.view.months[month].bills[id].state], [was.balance, "open"]);
+});
+
+test("acerta uma vez o que foi marcado antes de a marca descontar", () => {
+  const place = mkdtempSync(join(tmpdir(), "lastro-marcas-")), secret = "y".repeat(40), today = dayOf(new Date()), now = Date.now();
+  const d = emptyData(), bill = (id) => ({ id, name: id, category: "casa", amount: 5000, matchers: [], marks: {} });
+  d.incomes = [{ id: "a", name: "Salário", amount: 900_000, rule: rule.day(Number(today.slice(8))), matchers: ["LOJA"], tolerance: 20, enabled: true, extras: {} }];
+  d.settings.anchorIncomeId = "a";
+  d.accounts = [{ id: "c", name: "Conta", kind: "conta", balance: 1000, balanceAt: new Date(now - 3 * 86_400_000).toISOString() }];
+  d.bills = [bill("antiga"), bill("nova")];
+  const store = new Store(place, secret), save = (ago) => store.save(d, new Date(now - ago));
+  receive(d, { amount: 900_000, incomeId: "a", day: today, at: new Date(now - 4000) });
+  const { key } = new Engine(d, today).current, salary = d.transactions;
+  d.transactions = [];
+  d.bills[0].marks[key] = "paid";
+  save(5000);
+  d.transactions = salary;
+  save(4000);
+  d.bills[1].marks[key] = "paid";
+  save(3000);
+  store.close();
+  for (let i = 0; i < 2; i += 1) createLastro({ dir: place, secret, code: "ABC-123", secure: false }).emit("close");
+  const after = new Store(place, secret), { data, rev } = after.latest();
+  after.close();
+  assert.equal(rev, 4);
+  assert.deepEqual(data.transactions.filter(isOut).map((t) => [t.billId, t.amount, t.day]), [["nova", -5000, today]]);
+  assert.deepEqual(data.bills.map((b) => b.marks[key]), ["paid", undefined]);
+  rmSync(place, { recursive: true });
 });

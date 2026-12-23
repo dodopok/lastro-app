@@ -1,5 +1,5 @@
 // As folhas que abrem por cima: lançamento, conta, entrada, cartão, par, dinheiro, arquivo e confirmações.
-import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp } from "../kit.js";
+import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, markPaid, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp } from "../kit.js";
 import { readPix, toCopy } from "../pix.js";
 import { PixForm } from "./pay.js";
 import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, payables, say } from "../state.js";
@@ -45,13 +45,13 @@ function BillForm({ id }) {
   const s = saved && e.state(saved, c), amount = money(b.value);
   const status = !s ? "Entra no plano de todo mês." : s.kind === "paid" ? s.day ? `Paga em ${long(s.day)}: ${brl(s.amount)}` : `Você marcou como paga em ${c.name}` : `${s.kind === "skipped" ? "Pulada" : "Em aberto"} em ${c.name}`;
   return html`<${Sheet} title=${saved?.name ?? "Nova conta"} sub=${status}>${(close) => {
-    const mark = (m, text) => { change(text, (d) => { d.bills.find((x) => x.id === id).marks[c.key] = m; }); close(); };
+    const done = (text, body) => { change(text, body); close(); };
     return html`${s?.kind === "open" && html`<div class="stack"><div class="two">${saved.pix && html`<button class="big" onClick=${() => {
           const code = toCopy(saved.pix, { name: saved.name, amount: e.billAmount(saved, c) });
           copy(code?.text ?? saved.pix, code?.withAmount ? `Pix de ${brl(e.billAmount(saved, c))} copiado` : "Pix copiado");
           close();
         }}><${Icon} name="copiar" />Copiar Pix</button>`}
-        <button class=${`big${saved.pix ? " quiet" : ""}`} onClick=${() => mark("paid", `${saved.name}: paga`)}>Já paguei</button></div><button class="big plain" onClick=${() => mark("skipped", `${saved.name} pulada em ${c.name}`)}>Pular em ${c.name}</button></div>`}
+        <button class=${`big${saved.pix ? " quiet" : ""}`} onClick=${() => done(`${saved.name}: paga`, (d) => markPaid(d, id, c.key, { day: e.today }))}>Já paguei</button></div><button class="big plain" onClick=${() => done(`${saved.name} pulada em ${c.name}`, (d) => { d.bills.find((x) => x.id === id).marks[c.key] = "skipped"; })}>Pular em ${c.name}</button></div>`}
       <${Form} disabled=${!b.name.trim() || amount === null} onSave=${() => {
         const { value, left, hint, ...rest } = b, debt = b.category === "dividas" ? money(left) : null;
         change(`${b.name.trim()}: ${brl(amount)}`, (d) => put(d.bills, tidy({ ...rest, name: b.name.trim(), amount, debtLeft: debt || null, matchers: pieces(hint), pix: readPix(b.pix)?.save ?? (b.pix.trim() || null) })));

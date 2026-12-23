@@ -1,5 +1,5 @@
 // O que o app do iPhone pede para mudar. O app diz o que a pessoa fez, e quem entende e grava é o servidor.
-import { Engine, addStatement, answer, claim, identify, newestFirst, noted, ofxBalance, parseDay, parseCSV, parseItems, parseNotice, parseOFX, pay, readData, receive, recategorize, setItems } from "./public/kit.js";
+import { Engine, addStatement, answer, claim, identify, markPaid, newestFirst, noted, ofxBalance, parseDay, parseCSV, parseItems, parseNotice, parseOFX, pay, readData, receive, recategorize, setItems } from "./public/kit.js";
 import { WHAT, readPix, toCopy } from "./public/pix.js";
 
 /** Um pedido que não dá para atender. O texto vai para a pessoa. */
@@ -35,6 +35,13 @@ export function applyPatch(d, patch) {
     else delete at[last];
   }
   d.transactions.sort(newestFirst);
+}
+
+/** No app, "Já paguei" chega como uma marca na conta. Aqui ela vira a saída do dinheiro. */
+export function payMarked(d, patch, day) {
+  for (const { path, value } of patch) {
+    if (path.length === 4 && path[0] === "bills" && path[2] === "marks" && value === "paid") markPaid(d, path[1], path[3], { day });
+  }
 }
 
 const text = (x) => (typeof x === "string" ? x : "");

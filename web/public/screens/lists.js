@@ -1,5 +1,5 @@
 // Extrato e Contas.
-import { addDays, brl, brl0, counts, full, isFlexible, isOut, itemNumber, key, long, sum, CATEGORIES } from "../kit.js";
+import { addDays, brl, brl0, counts, full, isByHand, isFlexible, isOut, itemNumber, key, long, markPaid, sum, unmarkPaid, CATEGORIES } from "../kit.js";
 import { S, catName, change, go, openSheet, partnerName, payables, swap } from "../state.js";
 import { AddRow, Block, Chips, Icon, Lines, Segments, Tile, TxRow, html, useState } from "../ui.js";
 
@@ -39,12 +39,11 @@ const itemsNote = (b, c) => {
 };
 
 function BillRow({ b, c, isNext }) {
-  const e = S.engine, s = e.state(b, c), open = s.kind === "open", locked = s.kind === "paid" && !!s.day, last = open && !b.note ? e.lastPaid(b) : null;
+  const e = S.engine, s = e.state(b, c), open = s.kind === "open", locked = s.kind === "paid" && !!s.day && !e.payments(b, c).every(isByHand), last = open && !b.note ? e.lastPaid(b) : null;
   const sub = s.kind === "skipped" ? "Pulada neste mês" : s.kind === "paid" ? s.day ? `Paga em ${long(s.day)}` : "Você marcou como paga"
     : b.items?.length ? itemsNote(b, c) : b.note ?? (last ? `Em ${last.cycle.name}: ${brl(last.amount)}` : "Ainda não apareceu no banco");
   const toggle = () => change(open ? `${b.name}: paga` : `${b.name} voltou pra lista`, (d) => {
-    const { marks } = d.bills.find((x) => x.id === b.id);
-    if (open) marks[c.key] = "paid"; else delete marks[c.key];
+    if (open) markPaid(d, b.id, c.key, { day: e.today }); else unmarkPaid(d, b.id, c.key, e.today);
   });
   return html`<div class="hoverable" style=${{ display: "flex", alignItems: "center", borderTop: "1px solid var(--line)" }}>
     <button class="row" style=${{ border: 0, flex: 1, minWidth: 0 }} onClick=${() => openSheet("conta", b.id)}><${Tile} icon=${b.cardId ? "fatura" : b.category} /><${Lines} title=${b.name} sub=${sub} />
@@ -70,7 +69,7 @@ export function Bills() {
   };
   return html`<div class="page"><header class="dark head"><div class="top" style=${{ padding: 0 }}><h1 class="t1" tabindex="-1">Contas</h1><button class="round" aria-label="Nova conta" onClick=${() => openSheet("conta")}><${Icon} name="mais" size="22" /></button></div>
       <p class="t2" style=${{ marginTop: "10px" }}>${count ? `${count === 1 ? "1 conta" : `${count} contas`}, ${brl0(all)}` : bills.length ? `Tudo pago em ${c.name}` : "Nenhuma conta ainda"}</p>
-      <p class="soft" style=${{ margin: "4px 0 16px" }}>${isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou. O banco confirma sozinho depois."}</p>
+      <p class="soft" style=${{ margin: "4px 0 16px" }}>${isNext ? "Cada salário paga um grupo de contas. Pra trocar, toque na conta." : "Marque o que já pagou, e eu desconto do saldo. O banco confirma sozinho depois."}</p>
       <div class="narrow"><${Segments} options=${[e.current.title, e.next.title]} selected=${isNext ? 1 : 0} onPick=${(i) => setPick(i === 1)} /></div>
       ${!isNext && payables().now.length > 0 && html`<button class="big white narrow" style=${{ marginTop: "14px" }} onClick=${() => go("pagar")}><${Icon} name="copiar" />Pagar uma por uma</button>`}</header>
     <div class="grid">${late.length > 0 && html`<${Block} title=${`Ficou de ${old.cycle.name}`} note="O salário virou o mês antes de você pagar.">${late.map((b) => html`<${BillRow} key=${b.id} b=${b} c=${old.cycle} />`)}<//>`}${[...incomes].sort((a, b) => (e.payday(a, c) < e.payday(b, c) ? -1 : e.payday(a, c) > e.payday(b, c) ? 1 : 0)).map((i) => group(i, open.filter((b) => e.payer(b, c)?.id === i.id)))}${group(null, open.filter((b) => !e.payer(b, c)))}

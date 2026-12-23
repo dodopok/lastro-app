@@ -477,6 +477,27 @@ export function pay(d, { billId, month, amount, day, at = new Date() }) {
   return null;
 }
 
+/** "Já paguei", dito fora da tela de pagar: sai do saldo agora, com o valor do plano. Em mês que ainda não chegou, fica só a marca. */
+export function markPaid(d, billId, month, { day, at = new Date() }) {
+  const b = d.bills.find((x) => x.id === billId);
+  if (!b) return null;
+  const e = new Engine(d, day), c = [e.before(e.current), e.current].find((x) => x?.key === month);
+  delete b.marks[month];
+  if (c && e.payments(b, c).length) return null;
+  const t = c ? pay(d, { billId, month, amount: e.billAmount(b, c), day, at }) : null;
+  if (!t) b.marks[month] = "paid";
+  return t;
+}
+
+/** A conta volta para a lista, e o que foi anotado à mão volta para o saldo. */
+export function unmarkPaid(d, billId, month, day) {
+  const b = d.bills.find((x) => x.id === billId), e = new Engine(d, day), c = e.cycles.find((x) => x.key === month);
+  if (!b) return;
+  const byHand = new Set(c ? e.payments(b, c).filter(isByHand) : []);
+  delete b.marks[month];
+  d.transactions = d.transactions.filter((t) => !byHand.has(t));
+}
+
 /** O mesmo gasto que já está aqui por outro caminho. */
 function twin(d, e, taken) {
   let best = null;
