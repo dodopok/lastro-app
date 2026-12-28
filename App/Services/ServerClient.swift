@@ -109,6 +109,9 @@ actor ServerClient {
         try await call("POST", "/api/app/perguntar", AskBody(question: question, args: args), timeout: 30)
     }
 
+    /// Muda a lista de assinaturas e volta com as contas novas.
+    func book(_ change: BookChange) async throws -> Fresh { try fresh(try await fetch("POST", "/api/assinaturas", change, timeout: 30)) }
+
     func notice(_ n: PendingNotice) async throws { let _: Done = try await call("POST", "/api/aviso", n) }
 
     /// O que uma versão antiga do app guardou só aqui. O servidor junta com o que já tem.
