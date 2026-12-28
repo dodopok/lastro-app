@@ -239,7 +239,7 @@ test("a curva junta contas, entradas e o ritmo até o próximo salário", () => 
   assert.deepEqual([day("2027-01-20").note, day("2027-01-20").mark], ["Cai Bico, R$ 1.000. Sai faxina, R$ 300.", "entrada"]);
   assert.equal(o.end, 300000 - 30000 + 100000 - 30000 - 19 * 2000);
   assert.equal(o.days.at(-1).balance, o.end);
-  assert.equal(o.insight, "Nesse ritmo você chega no dia 1º com R$ 3.020.");
+  assert.equal(o.insight, "Gastando R$ 20 por dia, como até agora, você chega no dia 1º com R$ 3.020.");
   assert.equal(o.whatIf[0].end, o.end - 20000);
   const last = outlook(new Engine(home(), "2027-01-31"));
   assert.equal(last.days.length - 1, last.now);
@@ -247,6 +247,14 @@ test("a curva junta contas, entradas e o ritmo até o próximo salário", () => 
   assert.equal(outlook(new Engine(x, "2027-01-12")), null);
 });
 
+test("compras de uma semana cara não viram o ritmo do mês inteiro", () => {
+  const d = home();
+  ingest(d, [{ day: "2026-12-01", amount: 500000, raw: "PIX RECEBIDO LOJA", source: "banco", providerId: "3" }, { day: "2026-12-10", amount: -62000, raw: "SUPERMERCADO BOM", source: "banco", providerId: "4" },
+    { day: "2027-01-07", amount: -240000, raw: "SUPERMERCADO BOM", source: "banco", providerId: "5" }]);
+  const o = outlook(new Engine(d, "2027-01-12"));
+  assert.equal(o.pace, 2000);
+  assert.match(o.insight, /^Com seu gasto de costume, R\$ 20 por dia, você chega/);
+});
 test("o ritmo compara com a altura do mês, e a semana mostra cada dia", () => {
   const e = new Engine(home(), "2027-01-12"), k = rhythm(e);
   assert.deepEqual([k.spent, k.limit, k.ahead, k.strong], [24000, 65000, 1161, "R$ 12 abaixo"]);
