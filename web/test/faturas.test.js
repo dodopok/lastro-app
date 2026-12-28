@@ -11,6 +11,7 @@ import { payList } from "../public/pagar.js";
 import { crc16 } from "../public/pix.js";
 import { notesFor } from "../push.js";
 import { createLastro } from "../server.js";
+import { google } from "./google.js";
 
 const f = (id, v) => id + String(v.length).padStart(2, "0") + v;
 const code = (n, name = "TELEFONIA EXEMPLO") => { const s = f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("25", `pix.exemplo.com.br/qr/v2/${n}`)) + f("52", "0000") + f("53", "986") + f("54", "0.00") + f("58", "BR") + f("59", name) + f("60", "SAO PAULO") + f("62", f("05", "***")) + "6304"; return s + crc16(s); };
@@ -82,7 +83,7 @@ const message = ({ html = HTML(code("a")), from = `Telefonia <${FROM}>`, auth = 
 function script(messages, answer = () => [200, { nova: true }]) {
   const sent = [], triggers = [], asked = [], ctx = vm.createContext({ console: { log() {} },
     Gmail: { Users: { Messages: { list: (_, o) => { asked.push(o.q); return messages.length ? { messages: messages.map((_, i) => ({ id: String(i) })) } : {}; }, get: (_, id) => messages[Number(id)] } } },
-    Utilities: { base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
+    ...google().api, Utilities: { sleep() {}, base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
     UrlFetchApp: { fetch(url, o) { sent.push({ url, auth: o.headers.Authorization, body: JSON.parse(o.payload) }); const [status, body] = answer(sent.length); return { getResponseCode: () => status, getContentText: () => JSON.stringify(body) }; } },
     ScriptApp: { getProjectTriggers: () => [...triggers], deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1), newTrigger: (name) => ({ timeBased: () => ({ everyHours: () => ({ create: () => triggers.push({ getHandlerFunction: () => name }) }) }) }) } });
   vm.runInContext(makeScript({ url: "https://lastro.exemplo/api/fatura", token: "chave", senders: [FROM] }), ctx);

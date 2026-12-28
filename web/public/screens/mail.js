@@ -51,7 +51,7 @@ function Setup() {
       <a class="big quiet" href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">Abrir o Apps Script<${Icon} name="fora" /></a></li>
     <li><h3>Limite a permissão</h3><p>Em Configurações do projeto (a engrenagem), marque <b>Mostrar arquivo de manifesto "appsscript.json" no editor</b>. Volte ao editor, abra esse arquivo, troque tudo por este texto e salve.</p>
       <button class="big quiet" onClick=${() => copy(MANIFEST, "Permissão copiada")}><${Icon} name="copiar" />Copiar a permissão</button></li>
-    <li><h3>Ligue</h3><p>Abra o Código.gs, escolha <b>ligar</b> no alto e toque em <b>Executar</b>. O Google vai pedir sua autorização. Como o script é seu, ele avisa que o app não foi verificado: toque em <b>Avançado</b> e depois em <b>Acessar</b>.</p></li></ol>`;
+    <li><h3>Ligue</h3><p>Abra o Código.gs, escolha <b>ligar</b> no alto e toque em <b>Executar</b>. O Google vai pedir sua autorização. Como o script é seu, ele avisa que o app não foi verificado: toque em <b>Avançado</b> e depois em <b>Acessar</b>. Os recibos antigos levam alguns minutos, e ele continua sozinho.</p></li></ol>`;
 }
 
 export function Invoices() {
