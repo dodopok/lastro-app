@@ -1,5 +1,5 @@
 // As assinaturas: junta recibos do e-mail, o que se repete no banco e o que a pessoa anotou, e diz o que sai em cada mês.
-// Os recibos ficam fora dos dados, no `book`: { receipts, manual, off, rate }.
+// Os recibos ficam fora dos dados, no `book`: { receipts, manual, off, names, rate }.
 import { addDays, addMonths, brl, brl0, cap, counts, daysUntil, digits, isOut, key, keyName, lastDay, listed, long, mkDay, shiftKey, short, sum, weekday, ymd } from "./kit.js";
 
 const BACK = 6, AHEAD = 6, WAIT = 10;
@@ -22,7 +22,7 @@ const LEGAL = /,?\s+(?:inc|llc|ltd|ltda|corp|corporation|corporate|pbc|gmbh|limi
 export const shortName = (s) => { const t = s.replace(/\([^)]*\)/g, " ").replace(/:\s.*$|\s[-–|]\s.*$/, "").replace(/\s+com \d.*$/i, "").replace(LEGAL, "").replace(/\s+/g, " ").trim(); return t || s.trim(); };
 /** O mesmo serviço escrito de jeitos diferentes tem o mesmo código. */
 export const subId = (s) => { const t = key(shortName(s)).toLowerCase().replace(/\+/g, " "), u = t.replace(/\b(?:premium|pro|plus|mensal|monthly|anual)\b/g, " ").replace(/\s+/g, " ").trim(); return u || t.trim(); };
-const look = (id, name) => ({ letter: ([...name].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? "?").toUpperCase(), ink: "#ffffff", color: COLORS[id] ?? PALETTE[[...id].reduce((a, c) => (a * 31 + c.codePointAt(0)) % 9973, 7) % PALETTE.length] });
+const look = (id, name) => ({ letter: ([...name].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? "?").toUpperCase(), ink: "#ffffff", color: COLORS[id] ?? COLORS[id.split(" ")[0]] ?? PALETTE[[...id].reduce((a, c) => (a * 31 + c.codePointAt(0)) % 9973, 7) % PALETTE.length] });
 
 const step = (day, every, n) => addMonths(day, every === "ano" ? 12 * n : n);
 const usd = (c) => `US$ ${digits(c)}`;
@@ -83,7 +83,7 @@ function byHand(e, list, known) {
   });
 }
 
-export const emptyBook = () => ({ receipts: [], manual: [], off: {}, rate: null });
+export const emptyBook = () => ({ receipts: [], manual: [], off: {}, names: {}, rate: null });
 
 /** Tudo que as telas mostram. Volta null quando não há nenhuma. */
 export function subscriptions(e, raw = null) {
@@ -98,6 +98,8 @@ export function subscriptions(e, raw = null) {
     const off = book.off[s.id], again = off && s.charges.some((c) => c.day > off);
     s.off = !!off && !again;
     s.again = !!again;
+    // Quem cobra em nome de outro, como a EBANX, ganha o nome que a pessoa deu.
+    if (book.names[s.id]) [s.title, s.name] = [s.name, book.names[s.id]];
   }
   const alive = all.filter((s) => s.state === "ativa" && !s.off), month = e.today.slice(0, 7), first = all.flatMap((s) => [...s.charges.map((c) => c.day), s.refused]).filter(Boolean).sort()[0]?.slice(0, 7) ?? month;
   const last = shiftKey(month, AHEAD), keys = [];
@@ -122,9 +124,9 @@ export function subscriptions(e, raw = null) {
   const when = (d) => (d === e.today ? "hoje" : d === addDays(e.today, 1) ? "amanhã" : `em ${short(d)}`);
   return {
     list: all.map((s) => ({
-      id: s.id, name: s.name, ...look(s.id, s.name), every: s.every, state: s.off ? "fora" : s.state, amount: s.amount, about: s.about, original: s.original, next: s.next, hand: s.hand ?? null, again: s.again,
+      id: s.id, name: s.name, ...look(s.title ? subId(s.name) : s.id, s.name), every: s.every, state: s.off ? "fora" : s.state, amount: s.amount, about: s.about, original: s.original, next: s.next, hand: s.hand ?? null, again: s.again,
       note: s.again ? "Cobraram de novo" : s.trouble ? "Cartão com problema" : s.every === "ano" ? "Uma vez por ano" : s.was && s.amount !== null && s.was.amount !== null && s.next ? (s.amount > s.was.amount ? "Subiu" : "Baixou") : null,
-      facts: [["Paga com", cardName(s)], ["De onde veio", s.source], ["Em dólar", s.original], ["Antes era", s.was && `${s.was.text}, em ${short(s.was.day)}`], ["Cartão com problema desde", s.trouble && long(s.trouble)], ["Tentando desde", s.since && long(s.since)],
+      facts: [["Paga com", cardName(s)], ["De onde veio", s.source], ["Nome na cobrança", s.title], ["Em dólar", s.original], ["Antes era", s.was && `${s.was.text}, em ${short(s.was.day)}`], ["Cartão com problema desde", s.trouble && long(s.trouble)], ["Tentando desde", s.since && long(s.since)],
         ["Em um ano", s.amount === null || s.state === "recusada" ? null : brl0(s.every === "ano" ? s.amount : s.amount * 12)]].filter(([, v]) => v).map(([name, value]) => ({ name, value })),
     })),
     months, now: months.findIndex((m) => m.key === month), left: here.total, leftName: here.name, perMonth, perYear: perMonth * 12 + sum(yearly, (s) => s.amount ?? 0), unknown: alive.filter((s) => s.amount === null).length,

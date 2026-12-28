@@ -228,8 +228,16 @@ function remetente(msg) { var from = cabecalho(msg.payload, "From"); return (/<(
 
 // Manda para o Lastro. É só isto que sai daqui.
 function mandar(f) {
-  var r = UrlFetchApp.fetch(LASTRO, { method: "post", contentType: "application/json", headers: { Authorization: "Bearer " + CHAVE }, payload: JSON.stringify(f), muteHttpExceptions: true });
-  var code = r.getResponseCode();
+  var r, code;
+  // A rede do Google às vezes falha por um segundo, e o Lastro some por instantes quando atualiza. O Lastro não repete o que já tem.
+  for (var vez = 0; ; vez++) {
+    try {
+      r = UrlFetchApp.fetch(LASTRO, { method: "post", contentType: "application/json", headers: { Authorization: "Bearer " + CHAVE }, payload: JSON.stringify(f), muteHttpExceptions: true });
+      code = r.getResponseCode();
+      if (code < 500 || vez >= 3) break;
+    } catch (e) { if (vez >= 3) throw e; }
+    Utilities.sleep(2000 * Math.pow(2, vez));
+  }
   if (code === 401) throw new Error("O Lastro não aceitou a chave. Copie o script de novo na tela Faturas por e-mail.");
   if (code === 400) return null;
   if (code !== 200) throw new Error("O Lastro não respondeu (" + code + "). Eu tento de novo na próxima hora.");

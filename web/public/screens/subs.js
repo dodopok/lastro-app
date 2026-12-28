@@ -95,6 +95,16 @@ export function Subscriptions() {
 
 // MARK: Folhas
 
+/** Troca o nome que veio na cobrança pelo do serviço. */
+function Rename({ s }) {
+  const [text, setText] = useState(null);
+  if (text === null) return html`<button class="big quiet" onClick=${() => setText(s.name)}>Mudar nome</button>`;
+  return html`<form class="stack wide" onSubmit=${async (e) => {
+    e.preventDefault();
+    if (await bookChange({ acao: "nomear", id: s.id, nome: text })) setText(null);
+  }}><${Field} label="Nome do serviço" maxlength="40" value=${text} onInput=${setText} /><button class="big">Salvar nome</button></form>`;
+}
+
 export function SubSheet({ id: list }) {
   const r = subs(), by = new Map((r?.list ?? []).map((s) => [s.id, s])), shown = list.filter((x) => by.has(x.sub));
   if (!shown.length) return null;
@@ -103,6 +113,7 @@ export function SubSheet({ id: list }) {
     const s = by.get(x.sub);
     return html`<section class="subsheet" key=${x.sub + x.day}><div class="row" style=${{ border: 0, padding: 0 }}><${Mark} s=${s} size="52" /><span class="lines"><b>${s.name}</b><small>${verb[x.state]} ${short(x.day)}</small></span><b class="bigprice">${value(s, x.amount)}</b></div>
       <dl class="card">${s.facts.map((f) => html`<div class="pair" key=${f.name}><dt>${f.name}</dt><dd>${f.value}</dd></div>`)}</dl>
+      ${!s.hand && html`<${Rename} s=${s} />`}
       ${s.hand ? html`<button class="big danger" onClick=${async () => { close(); if (await bookChange({ acao: "apagar", id: s.hand })) say(`${s.name}: apagada`); }}>Apagar</button>`
         : s.state === "fora" ? html`<button class="big quiet" onClick=${() => { close(); bookChange({ acao: "voltar", id: s.id }); }}>Voltei a usar</button>`
           : s.state !== "parada" && html`<button class="big quiet" onClick=${async () => { close(); if (await bookChange({ acao: "parar", id: s.id })) say(`${s.name} saiu da conta. Lembre de cancelar no serviço`, () => bookChange({ acao: "voltar", id: s.id })); }}>Não uso mais</button>`}</section>`;

@@ -140,6 +140,11 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
     } else if (acao === "apagar") b.manual = b.manual.filter((x) => x.id !== id);
     else if (acao === "parar" && text(id, 100)) b.off[text(id, 100)] = dayOf(new Date());
     else if (acao === "voltar") delete b.off[id];
+    // Nome vazio volta ao que veio na cobrança.
+    else if (acao === "nomear" && text(id, 100)) {
+      if (text(nome, 40)) b.names[text(id, 100)] = text(nome, 40);
+      else delete b.names[text(id, 100)];
+    }
     else throw new Refusal(400, "Não entendi essa mudança.");
     store.set("assinaturas", b);
   }
