@@ -39,9 +39,9 @@ test("o script lê recibo da Apple, com um ou mais itens", () => {
 });
 
 /** O Gmail com relógio e limite de mentira: 6.000 pontos por minuto, 6 minutos por volta. */
-function slowGmail(count, { greedy = 0 } = {}) {
+function slowGmail(count, { greedy = 0, offline = 0 } = {}) {
   const g = google(), T0 = Date.parse("2027-01-10T12:00:00Z"), sent = [], logs = [], spent = [], every = 6 * 3600;
-  let now = T0, extra = greedy, over = 0, began = 0, longest = 0;
+  let now = T0, extra = greedy, down = offline, over = 0, began = 0, longest = 0;
   const inbox = Array.from({ length: count }, (_, i) => mail({ from: APPLE, subject: "Seu recibo da Apple.", html: receipt(item(`Serviço ${i}`, "Mensal", "5 de fevereiro de 2027", "9,90")), at: new Date(T0 - (i + 1) * every * 1000).toISOString() }));
   const charge = (n) => {
     now += 100;
@@ -61,7 +61,7 @@ function slowGmail(count, { greedy = 0 } = {}) {
     began = now;
     const ctx = vm.createContext({ console: { log: (x) => logs.push(x) }, Date: Clock, Gmail: { Users: { Messages: { list, get: (_, id) => { charge(60); return inbox[Number(id.slice(3))]; } } } }, ...g.api,
       Utilities: { sleep(ms) { now += ms; }, base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
-      UrlFetchApp: { fetch(_, o) { now += 300; sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => "{}" }; } } });
+      UrlFetchApp: { fetch(_, o) { now += 300; if (down > 0) { down -= 1; if (down % 2) return { getResponseCode: () => 502, getContentText: () => "" }; throw new Error("Exception: Endereço não disponível"); } sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => "{}" }; } } });
     vm.runInContext(makeScript({ url: "https://l.exemplo/api/fatura", token: "t", senders: [], receipts: true }), ctx);
     vm.runInContext(`${name}()`, ctx);
     longest = Math.max(longest, now - began);
@@ -92,6 +92,14 @@ test("quando o Gmail recusa por limite, o script espera e tenta de novo", () => 
   const stuck = slowGmail(30, { greedy: 1000 });
   assert.doesNotThrow(() => stuck.run("ligar"));
   assert.ok(stuck.g.props.has("recibos") && stuck.longest < 330_000);
+});
+
+test("quando o Lastro não responde por instantes, o script tenta de novo", () => {
+  const s = slowGmail(30, { offline: 3 });
+  assert.doesNotThrow(() => s.run("ligar"));
+  assert.equal(s.ids().size, 30);
+  const gone = slowGmail(30, { offline: 1000 });
+  assert.throws(() => gone.run("ligar"), /não disponível|não respondeu/);
 });
 
 test("o script lê confirmação, cobrança recusada e Google Play", () => {
@@ -210,6 +218,16 @@ test("o que se repete no banco entra sem repetir o recibo, e o anotado à mão t
   assert.equal(subscriptions(new Engine(home(), "2027-01-12")), null);
 });
 
+test("o nome que a pessoa dá vale no lugar do que veio na cobrança", () => {
+  const d = home();
+  ingest(d, ["2026-12-08", "2027-01-08"].map((day, i) => ({ day, amount: -1234, raw: "PIX AUTOMATICO EBANX", source: "banco", providerId: `e${i}` })));
+  for (const t of d.transactions) if (t.amount === -1234) Object.assign(t, { category: "servicos", title: "EBANX" });
+  const id = "ebanx 1234", one = (names) => see([], { names }, d).list.find((x) => x.id === id);
+  assert.equal(one({}).name, "EBANX");
+  const got = one({ [id]: "Spotify Duo" });
+  assert.deepEqual([got.name, got.letter, got.color, got.facts.find((f) => f.name === "Nome na cobrança").value], ["Spotify Duo", "S", "#1a7f43", "EBANX"]);
+});
+
 // MARK: Hoje
 
 test("a curva junta contas, entradas e o ritmo até o próximo salário", () => {
@@ -279,6 +297,8 @@ test("recibos chegam pelo script, mudam pela tela e aparecem no app; as chaves d
     const { token: phone } = (await call("POST", "/api/entrar", { password: "uma senha comprida", device: "iPhone" })).body, app1 = { authorization: `Bearer ${phone}` };
     const read = (await call("GET", "/api/app", undefined, app1)).body;
     assert.deepEqual(read.view.subs.list.map((x) => x.name).sort(), ["Barco", "Clube"]);
+    assert.equal((await call("POST", "/api/assinaturas", { acao: "nomear", id: "barco", nome: " Barco  à vela " }, app1)).body.view.subs.list.find((x) => x.id === "barco").name, "Barco à vela");
+    assert.deepEqual((await call("POST", "/api/assinaturas", { acao: "nomear", id: "barco", nome: "" })).body.book.names, {});
     const off = (await call("POST", "/api/assinaturas", { acao: "parar", id: "clube" }, app1)).body;
     assert.notEqual(off.mark, read.mark);
     assert.equal(off.view.subs.list.find((x) => x.id === "clube").state, "fora");
