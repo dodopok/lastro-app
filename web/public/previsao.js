@@ -7,11 +7,13 @@ const WD = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 /** Gasto do dia a dia que sai da conta. O do cartão já está na fatura. */
 const fromAccount = (t) => !t.cardId && t.source !== "manual" && isFlexible(t.category) && counts(t);
 
-/** Quanto sai por dia. Nos primeiros dias do mês ainda não dá pra saber, então vale o costume. */
+/** Quanto sai por dia, pela média dos últimos meses fechados. O gasto se junta logo depois do salário e em datas como o Natal,
+ *  então esticar os dias deste mês até o fim erra muito mais. Só sem mês fechado é que vale o mês atual. */
 export function dailyPace(e) {
-  const c = e.current, days = daysUntil(c.start, e.today) + 1, spent = (x) => sum(e.transactions(x).filter(fromAccount), (t) => -t.amount);
-  const base = days < 5 ? e.averageBase.filter((x) => x !== c) : [];
-  return Math.max(0, Math.round(base.length ? sum(base, spent) / sum(base, (x) => x.length) : spent(c) / days));
+  const closed = e.averageBase.filter((c) => c !== e.current), usual = closed.length > 0;
+  const spent = sum(usual ? closed : [e.current], (c) => sum(e.transactions(c).filter(fromAccount), (t) => -t.amount));
+  const days = usual ? sum(closed, (c) => c.length) : daysUntil(e.current.start, e.today) + 1;
+  return { pace: Math.max(0, Math.round(spent / days)), usual };
 }
 
 /** O que ainda vai mexer no saldo, com o dia certo. Sem dia, `day` vem nulo. */
@@ -47,7 +49,7 @@ const verbs = (list, past) => {
 /** Um ponto por dia do mês: o que já foi e o que deve vir. `end` é com quanto a conta chega ao próximo salário. */
 export function outlook(e) {
   if (!e.data.accounts.some((a) => a.kind === "conta")) return null;
-  const c = e.current, past = e.balances(c), pace = dailyPace(e), moves = ahead(e), left = daysUntil(e.today, c.end), days = [];
+  const c = e.current, past = e.balances(c), { pace, usual } = dailyPace(e), moves = ahead(e), left = daysUntil(e.today, c.end), days = [];
   const bills = new Map(e.data.bills.map((b) => [b.id, b.name])), incomes = new Map(e.data.incomes.map((i) => [i.id, i.name]));
   past.forEach((balance, i) => {
     const day = addDays(c.start, i), list = e.transactions(c).filter((t) => t.day === day && !t.cardId && !t.ignored && (t.incomeId || t.billId))
@@ -65,9 +67,14 @@ export function outlook(e) {
   const names = e.data.incomes.filter((i) => i.enabled && e.payday(i, e.next) === next).map((i) => i.name);
   return {
     days, now: past.length - 1, end, pace, next, nextName: names.length === 1 ? names[0] : "Salário",
-    why: why(e), insight: end >= 0 ? `Nesse ritmo você chega ${at(next)} com ${brl0(end)}.` : `Nesse ritmo faltam ${brl0(-end)} até ${long(next)}.`,
+    why: why(e), insight: insight(end, pace, usual, next),
     whatIf: WHAT_IF.map((amount) => ({ amount, ...spending(e, amount, end) })),
   };
+}
+/** Diz o gasto por dia que entrou na conta, pra dar pra comparar com o "Pode gastar hoje". */
+function insight(end, pace, usual, next) {
+  const how = pace <= 0 ? "Sem gastar mais nada," : usual ? `Com seu gasto de costume, ${brl0(pace)} por dia,` : `Gastando ${brl0(pace)} por dia, como até agora,`;
+  return end >= 0 ? `${how} você chega ${at(next)} com ${brl0(end)}.` : `${how} faltam ${brl0(-end)} até ${long(next)}.`;
 }
 const at = (d) => (Number(d.slice(8)) === 1 ? "no dia 1º" : `no dia ${Number(d.slice(8))}`);
 
