@@ -110,9 +110,10 @@ test("o script lê a Stripe, em inglês e em português, e deixa compra avulsa d
     mail({ from: "invoice+statements@vela.exemplo", subject: "Seu recibo de Vela Inc. nº #1", html: "<p>US$ 120,00</p><p>Pago em 9 de janeiro de 2027</p><p>com - 3333</p><p>9 de jan. de 2027 – 9 de jan. de 2028</p>" }),
     mail({ from: s, subject: "Your receipt from Barco Corp #2", html: paid("", "<td>Créditos</td>") }),
     mail({ from: "failed-payments+acct_1@stripe.com", subject: "R$59.97 payment to Remo Technologies, LLC was unsuccessful again", html: "<p>Não deu</p>" }),
+    mail({ from: "failed-payments@vela.exemplo", subject: "$80.10 payment to Vela Inc. was unsuccessful", html: "<p>We were unable to charge your Visa ending in 4444 for your subscription.</p>" }),
     mail({ from: s, subject: "Your receipt from Barco Corp #3", html: paid("", "<td>Jan 9–Feb 9, 2027</td>"), auth: "mx.google.com; dmarc=fail" }),
   ]);
-  assert.deepEqual(got.map(pick), [["cobrada", "Barco Corp", "41.30", "USD", "2027-02-09", "mes", "3333"], ["cobrada", "Vela Inc.", "120,00", "USD", "2028-01-09", "ano", "3333"], ["recusada", "Remo Technologies, LLC", "59.97", "BRL", null, null, ""]]);
+  assert.deepEqual(got.map(pick), [["cobrada", "Barco Corp", "41.30", "USD", "2027-02-09", "mes", "3333"], ["cobrada", "Vela Inc.", "120,00", "USD", "2028-01-09", "ano", "3333"], ["recusada", "Remo Technologies, LLC", "59.97", "BRL", null, null, ""], ["recusada", "Vela Inc.", "80.10", "USD", null, null, "4444"]]);
   assert.deepEqual([got[0].dia, got[0].reais], ["2027-01-09", "236,50"]);
 });
 
@@ -173,6 +174,9 @@ test("cobrança recusada sai da soma, e o pagamento depois resolve", () => {
   s = see([r("Remo", "59,97", "2026-12-20", { renova: "2027-01-20" }), fail("2027-01-10")]);
   assert.deepEqual([s.failed, s.list[0].note, s.left], [[], "Cartão com problema", 5997]);
   assert.equal(see([fail("2026-10-01")]).failed.length, 0);
+  // Pagou atrasado o mês que já acabava, e a cobrança seguinte falhou com outro valor.
+  s = see([r("Vela", "20,00", "2026-12-20", { renova: "2027-01-03", de: "stripe" }), r("Vela", "80,10", "2027-01-08", { evento: "recusada", de: "stripe", cartao: "4444" })]);
+  assert.deepEqual([s.failed.map((f) => f.text), s.perMonth], [["R$ 80,10, desde 8/01"], 0]);
 });
 
 test("preço novo da confirmação vale antes do primeiro recibo dele", () => {

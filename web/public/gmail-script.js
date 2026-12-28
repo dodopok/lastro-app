@@ -101,7 +101,7 @@ function varrer(onde, anotar) {
     "from:no_reply@email.apple.com subject:(recibo OR assinatura OR cobrança)",
     "from:googleplay-noreply@google.com subject:(recibo pedido)",
     "from:stripe.com subject:(receipt OR recibo)",
-    "from:stripe.com subject:unsuccessful",
+    "from:failed-payments subject:unsuccessful",
     "-from:stripe.com subject:(\"receipt from\" OR \"recibo de\")"
   ], vistos = {}, lote = [], total = 0, abertos = 0;
   // Primeiro manda, depois anota. Se parar no meio, no pior caso relê alguns, e o Lastro não repete.
@@ -147,10 +147,11 @@ function recibo(msg, id) {
   // Só entra o que o próprio Gmail confirmou que veio de quem diz.
   if (!/^\s*mx\.google\.com;/i.test(prova) || !/\bdmarc=pass\b/i.test(prova)) return [];
   var linhas = textos(msg.payload, true).join("\n").split("\n").map(function (l) { return l.trim(); }).filter(Boolean), tudo = linhas.join(" ");
-  var base = { id: id, data: new Date(Number(msg.internalDate)).toISOString(), cartao: achar(tudo, /(?:[•*]{2,}|with\s*-|com\s*-|(?:Visa|Mastercard|Elo|Amex|American Express|Hipercard)[\s-]*[•*.]*)\s*(\d{4})(?!\d)/i) };
+  var base = { id: id, data: new Date(Number(msg.internalDate)).toISOString(), cartao: achar(tudo, /(?:[•*]{2,}|with\s*-|com\s*-|ending in|(?:Visa|Mastercard|Elo|Amex|American Express|Hipercard)[\s-]*[•*.]*)\s*(\d{4})(?!\d)/i) };
   if (de === "no_reply@email.apple.com") return apple(linhas, tudo, assunto, base);
   if (de === "googleplay-noreply@google.com") return google(linhas, tudo, base);
-  if (/^(invoice|receipts|failed-payments)\+[^@]*@/.test(de)) return stripe(tudo, assunto, base);
+  // A Stripe também manda pelo endereço do próprio serviço, como failed-payments@servico.com.
+  if (/^(invoice|receipts|failed-payments)(\+[^@]*)?@/.test(de)) return stripe(tudo, assunto, base);
   return [];
 }
 
