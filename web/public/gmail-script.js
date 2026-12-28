@@ -14,26 +14,61 @@ export const MANIFEST = JSON.stringify({
 const BODY = String.raw`
 // Escolha "ligar" no alto e toque em Executar. Depois ele procura sozinho, de hora em hora.
 function ligar() {
-  desligar();
-  ScriptApp.newTrigger("procurar").timeBased().everyHours(1).create();
-  buscar(35);
-  recibos(400);
+  sozinho(function () {
+    desligar();
+    ScriptApp.newTrigger("procurar").timeBased().everyHours(1).create();
+    // Fica anotado antes de começar: se algo parar no meio, a próxima hora continua daqui.
+    if (RECIBOS) guardar({ dias: 400, busca: 0, antes: 0 });
+    buscar(35);
+    antigos();
+  });
 }
 
 // Para de procurar.
 function desligar() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === "procurar") ScriptApp.deleteTrigger(t); });
+  apagarGatilho("procurar");
+  apagarGatilho("continuar");
+  PropertiesService.getScriptProperties().deleteProperty("recibos");
 }
 
-function procurar() { buscar(5); recibos(5); }
+function procurar() { sozinho(function () { buscar(5); if (RECIBOS) { varrer({ dias: 5, busca: 0, antes: 0 }, false); antigos(); } }); }
+
+// Os recibos antigos não cabem numa volta só. Esta continua de onde a outra parou.
+function continuar() { sozinho(antigos); }
+
+function apagarGatilho(nome) { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === nome) ScriptApp.deleteTrigger(t); }); }
+
+// Duas voltas ao mesmo tempo gastariam o limite do Gmail em dobro.
+function sozinho(fazer) {
+  var vez = LockService.getScriptLock();
+  if (!vez.tryLock(10000)) { console.log("Já estou procurando agora. Se quiser, execute de novo daqui a 5 minutos."); return; }
+  try { fazer(); } finally { vez.releaseLock(); }
+}
+
+// O Gmail aceita 6.000 pontos por minuto, e abrir um e-mail custa 60. O Google para o script depois de 6 minutos.
+var LIMITE = Date.now() + 270000, livre = 0;
+function gmail(custo, pedir) {
+  for (var vez = 0; ; vez++) {
+    var espera = Math.max(0, livre - Date.now());
+    if (Date.now() + espera > LIMITE) throw new Error("SEM TEMPO");
+    if (espera) Utilities.sleep(espera);
+    livre = Date.now() + custo * 13;
+    try { return pedir(); } catch (e) {
+      if (!/quota|rate limit|too many|try again|backend|internal error|empty response|\b(429|500|503)\b/i.test(String(e)) || vez >= 7) throw e;
+      // Passou do limite por minuto: espera cada vez mais, até um minuto.
+      livre = Date.now() + Math.min(60000, 5000 * Math.pow(2, vez)) + Math.floor(Math.random() * 1000);
+    }
+  }
+}
+function abrir(id) { return gmail(60, function () { return Gmail.Users.Messages.get("me", id, { format: "full" }); }); }
 
 function buscar(dias) {
   var lidos = 0, novas = 0, falhas = 0;
   REMETENTES.forEach(function (de) {
-    var r = Gmail.Users.Messages.list("me", { q: "from:" + de + " newer_than:" + dias + "d", maxResults: 50 });
+    var r = gmail(5, function () { return Gmail.Users.Messages.list("me", { q: "from:" + de + " newer_than:" + dias + "d", maxResults: 50 }); });
     // Do mais antigo para o mais novo.
     (r.messages || []).reverse().forEach(function (m) {
-      var f = ler(Gmail.Users.Messages.get("me", m.id, { format: "full" }), de);
+      var f = ler(abrir(m.id), de);
       if (!f) return;
       lidos++;
       if (!f.codigo) { falhas++; return; }
@@ -45,32 +80,65 @@ function buscar(dias) {
   console.log("E-mails lidos: " + lidos + ". Faturas novas: " + novas + ". Sem código que eu entenda: " + falhas + ".");
 }
 
-// Os recibos de assinatura: Apple, Google Play e os serviços que cobram pela Stripe.
-function recibos(dias) {
-  if (!RECIBOS) return;
-  var fim = Date.now() + 200000, vistos = {}, lote = [], total = 0;
-  [
+// Onde a leitura dos recibos antigos parou: em que busca e antes de que segundo. Nada do e-mail fica aqui.
+function guardar(onde) {
+  var p = PropertiesService.getScriptProperties();
+  if (onde) p.setProperty("recibos", JSON.stringify(onde)); else p.deleteProperty("recibos");
+}
+
+function antigos() {
+  apagarGatilho("continuar");
+  var onde = PropertiesService.getScriptProperties().getProperty("recibos");
+  if (!RECIBOS || !onde) return;
+  if (varrer(JSON.parse(onde), true)) { guardar(null); console.log("Pronto. Já li todos os recibos antigos."); return; }
+  ScriptApp.newTrigger("continuar").timeBased().after(60000).create();
+  console.log("Ainda faltam recibos antigos. Continuo sozinho daqui a pouco, pode fechar.");
+}
+
+// Os recibos de assinatura: Apple, Google Play e os serviços que cobram pela Stripe. Devolve se chegou ao fim.
+function varrer(onde, anotar) {
+  var buscas = [
     "from:no_reply@email.apple.com subject:(recibo OR assinatura OR cobrança)",
     "from:googleplay-noreply@google.com subject:(recibo pedido)",
     "from:stripe.com subject:(receipt OR recibo)",
     "from:stripe.com subject:unsuccessful",
     "-from:stripe.com subject:(\"receipt from\" OR \"recibo de\")"
-  ].forEach(function (q) {
-    var pagina = null;
-    do {
-      var r = Gmail.Users.Messages.list("me", { q: q + " newer_than:" + dias + "d", maxResults: 100, pageToken: pagina });
-      (r.messages || []).forEach(function (m) {
-        // O Google para o script depois de 6 minutos. Os mais novos vêm primeiro.
-        if (vistos[m.id] || Date.now() > fim) return;
-        vistos[m.id] = true;
-        recibo(Gmail.Users.Messages.get("me", m.id, { format: "full" }), m.id).forEach(function (x) { lote.push(x); total++; });
-        if (lote.length >= 50) { mandar({ recibos: lote }); lote = []; }
-      });
-      pagina = r.nextPageToken;
-    } while (pagina && Date.now() < fim);
-  });
-  if (lote.length) mandar({ recibos: lote });
-  console.log("Recibos de assinatura: " + total + ".");
+  ], vistos = {}, lote = [], total = 0, abertos = 0;
+  // Primeiro manda, depois anota. Se parar no meio, no pior caso relê alguns, e o Lastro não repete.
+  function entregar() {
+    if (lote.length) mandar({ recibos: lote });
+    lote = [];
+    if (anotar) guardar(onde);
+  }
+  try {
+    for (; onde.busca < buscas.length; onde.busca++, onde.antes = 0) {
+      var pagina = null;
+      // Os mais novos vêm primeiro.
+      var q = buscas[onde.busca] + " newer_than:" + onde.dias + "d" + (onde.antes ? " before:" + onde.antes : "");
+      do {
+        var r = gmail(5, function () { return Gmail.Users.Messages.list("me", { q: q, maxResults: 100, pageToken: pagina }); }), lista = r.messages || [];
+        for (var i = 0; i < lista.length; i++) {
+          var id = lista[i].id;
+          if (vistos[id]) continue;
+          var msg = abrir(id);
+          vistos[id] = true;
+          abertos++;
+          recibo(msg, id).forEach(function (x) { lote.push(x); total++; });
+          onde.antes = Math.floor(Number(msg.internalDate) / 1000) + 1;
+          if (abertos % 25 === 0) entregar();
+        }
+        pagina = r.nextPageToken;
+      } while (pagina);
+    }
+  } catch (e) {
+    entregar();
+    console.log("E-mails abertos: " + abertos + ". Recibos de assinatura: " + total + ".");
+    if (/SEM TEMPO|quota|rate limit/i.test(String(e))) return false;
+    throw e;
+  }
+  entregar();
+  console.log("E-mails abertos: " + abertos + ". Recibos de assinatura: " + total + ".");
+  return true;
 }
 
 // O que um recibo diz: serviço, valor, dia, próxima cobrança e final do cartão.

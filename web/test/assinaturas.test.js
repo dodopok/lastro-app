@@ -10,6 +10,7 @@ import { Engine, emptyData, ingest, rule, stamp } from "../public/kit.js";
 import { outlook, rhythm, week } from "../public/previsao.js";
 import { addReceipts, readReceipt } from "../recibos.js";
 import { createLastro } from "../server.js";
+import { google } from "./google.js";
 
 // Todos os e-mails daqui são inventados.
 
@@ -21,10 +22,10 @@ const receipt = (items, day = "5 de janeiro de 2027") => `<style>a{b:c}</style><
 function run(messages) {
   const sent = [], ctx = vm.createContext({ console: { log() {} }, Date,
     Gmail: { Users: { Messages: { list: (_, o) => (o.q.startsWith("from:no_reply") ? { messages: messages.map((_, i) => ({ id: `msg${i}` })) } : {}), get: (_, id) => messages[Number(id.slice(3))] } } },
-    Utilities: { base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
+    ...google().api, Utilities: { sleep() {}, base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
     UrlFetchApp: { fetch(_, o) { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => "{}" }; } } });
   vm.runInContext(makeScript({ url: "https://l.exemplo/api/fatura", token: "t", senders: [], receipts: true }), ctx);
-  vm.runInContext("recibos(400)", ctx);
+  vm.runInContext("varrer({ dias: 400, busca: 0, antes: 0 }, false)", ctx);
   return JSON.parse(JSON.stringify(sent.flatMap((x) => x.recibos)));
 }
 const pick = (r) => [r.evento, r.nome, r.valor, r.moeda, r.renova ?? null, r.periodo ?? null, r.cartao];
@@ -35,6 +36,62 @@ test("o script lê recibo da Apple, com um ou mais itens", () => {
   assert.equal(got[0].dia, "2027-01-05");
   assert.equal(new Set(got.map((x) => x.id)).size, 2);
   assert.ok(!JSON.stringify(got).includes("exemplo.com"));
+});
+
+/** O Gmail com relógio e limite de mentira: 6.000 pontos por minuto, 6 minutos por volta. */
+function slowGmail(count, { greedy = 0 } = {}) {
+  const g = google(), T0 = Date.parse("2027-01-10T12:00:00Z"), sent = [], logs = [], spent = [], every = 6 * 3600;
+  let now = T0, extra = greedy, over = 0, began = 0, longest = 0;
+  const inbox = Array.from({ length: count }, (_, i) => mail({ from: APPLE, subject: "Seu recibo da Apple.", html: receipt(item(`Serviço ${i}`, "Mensal", "5 de fevereiro de 2027", "9,90")), at: new Date(T0 - (i + 1) * every * 1000).toISOString() }));
+  const charge = (n) => {
+    now += 100;
+    const used = spent.filter(([t]) => t > now - 60_000).reduce((a, [, x]) => a + x, 0);
+    if (extra > 0 || used + n > 6000) { extra -= 1; over += 1; throw new Error("GoogleJsonResponseException: Falha na chamada de API para gmail.users.messages.get com o erro: Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user'"); }
+    spent.push([now, n]);
+  };
+  class Clock extends Date { static now() { return now; } }
+  const list = (_, o) => {
+    charge(5);
+    if (!o.q.startsWith("from:no_reply")) return {};
+    const before = Number(/before:(\d+)/.exec(o.q)?.[1] ?? Infinity), hits = inbox.map((m, i) => ({ id: `msg${i}`, at: Number(m.internalDate) / 1000 })).filter((x) => x.at < before), from = Number(o.pageToken ?? 0);
+    return { messages: hits.slice(from, from + 100).map(({ id }) => ({ id })), nextPageToken: from + 100 < hits.length ? String(from + 100) : undefined };
+  };
+  const run = (name) => {
+    now += 60_000;
+    began = now;
+    const ctx = vm.createContext({ console: { log: (x) => logs.push(x) }, Date: Clock, Gmail: { Users: { Messages: { list, get: (_, id) => { charge(60); return inbox[Number(id.slice(3))]; } } } }, ...g.api,
+      Utilities: { sleep(ms) { now += ms; }, base64DecodeWebSafe: (s) => [...Buffer.from(s, "base64url")], newBlob: (b) => ({ getDataAsString: (c) => new TextDecoder(c).decode(Uint8Array.from(b)) }) },
+      UrlFetchApp: { fetch(_, o) { now += 300; sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => "{}" }; } } });
+    vm.runInContext(makeScript({ url: "https://l.exemplo/api/fatura", token: "t", senders: [], receipts: true }), ctx);
+    vm.runInContext(`${name}()`, ctx);
+    longest = Math.max(longest, now - began);
+  };
+  return { run, logs, g, ids: () => new Set(sent.flatMap((x) => x.recibos ?? []).filter((x) => x.id).map((x) => x.id)), get over() { return over; }, get longest() { return longest; } };
+}
+
+test("o script respeita o limite do Gmail e continua os recibos antigos de onde parou", () => {
+  const s = slowGmail(900);
+  s.run("ligar");
+  assert.equal(s.over, 0);
+  assert.deepEqual(s.g.triggers.map((t) => t.getHandlerFunction()).sort(), ["continuar", "procurar"]);
+  assert.ok(s.ids().size > 200 && s.ids().size < 900);
+  let turns = 0;
+  while (s.g.triggers.some((t) => t.getHandlerFunction() === "continuar") && turns < 10) { s.run("continuar"); turns += 1; }
+  assert.equal(s.ids().size, 900);
+  assert.ok(turns <= 4, `voltas: ${turns}`);
+  assert.ok(s.longest < 330_000, `volta mais longa: ${s.longest}`);
+  assert.deepEqual([s.g.triggers.length, s.g.props.size], [1, 0]);
+  assert.match(s.logs.at(-1), /Já li todos/);
+});
+
+test("quando o Gmail recusa por limite, o script espera e tenta de novo", () => {
+  const s = slowGmail(30, { greedy: 3 });
+  s.run("ligar");
+  assert.equal(s.over, 3);
+  assert.equal(s.ids().size, 30);
+  const stuck = slowGmail(30, { greedy: 1000 });
+  assert.doesNotThrow(() => stuck.run("ligar"));
+  assert.ok(stuck.g.props.has("recibos") && stuck.longest < 330_000);
 });
 
 test("o script lê confirmação, cobrança recusada e Google Play", () => {
