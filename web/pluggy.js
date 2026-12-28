@@ -68,16 +68,21 @@ export class PluggyClient {
   }
 }
 
-/** Lê os bancos e grava o que chegou. `change` abre os dados mais novos, aplica a mudança e grava. */
-export async function syncBanks({ client, items: ids, change }) {
-  const items = [], accounts = [];
+/** Lê os bancos e grava o que chegou. `change` abre os dados mais novos, aplica a mudança e grava.
+ *  `sources` são as chaves: [{ client, items, cardsOnly }]. Com `cardsOnly`, conta e saldo da outra pessoa ficam de fora. */
+export async function syncBanks({ sources, change }) {
+  const items = [], accounts = [], from = new Map();
   let failure = null;
-  for (const id of ids) {
-    try {
-      const item = pluggyItem(await client.item(id));
-      accounts.push(...(await client.accounts(id)).map((a) => pluggyAccount(a, id, item.updatedAt ?? stamp())));
-      items.push(item);
-    } catch (e) { failure = e; }
+  for (const { client, items: ids, cardsOnly } of sources) {
+    for (const id of ids) {
+      try {
+        const item = pluggyItem(await client.item(id));
+        const mine = (await client.accounts(id)).map((a) => pluggyAccount(a, id, item.updatedAt ?? stamp())).filter((a) => !cardsOnly || a.kind === "cartao");
+        for (const a of mine) from.set(a.id, client);
+        accounts.push(...mine);
+        items.push(item);
+      } catch (e) { failure = e; }
+    }
   }
   if (!items.length) throw failure ?? new PluggyError("Nenhum banco respondeu.", 0);
   const d = change((x) => mergeBanks(x, items, accounts));
@@ -88,9 +93,9 @@ export async function syncBanks({ client, items: ids, change }) {
     if (a.kind === "cartao" && !card) continue;
     const last = d.transactions.filter((t) => t.accountId === a.id && t.source === "banco").reduce((m, t) => (t.day > m ? t.day : m), "");
     // Volta dez dias porque banco às vezes lança com atraso.
-    const from = last ? addDays(last, -10) : addDays(dayOf(new Date()), -100), at = stamp();
+    const since = last ? addDays(last, -10) : addDays(dayOf(new Date()), -100), at = stamp();
     try {
-      entries.push(...(await client.transactions(a.id, from)).map((x) => pluggyEntry(x, a.id, card?.id, at)).filter(Boolean));
+      entries.push(...(await from.get(a.id).transactions(a.id, since)).map((x) => pluggyEntry(x, a.id, card?.id, at)).filter(Boolean));
     } catch (e) { failure = e; }
   }
   let result;

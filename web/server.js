@@ -6,11 +6,13 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import { Engine, dayOf, emptyData, markPaid, mergeData, parseLoose, readData, registerNotice, registerPurchase } from "./public/kit.js";
+import { emptyBook, subId } from "./public/assinaturas.js";
+import { Engine, dayOf, emptyData, markPaid, mergeData, newId, parseLoose, parseMoney, readData, registerNotice, registerPurchase } from "./public/kit.js";
 import { ACTIONS, Problem, QUESTIONS, applyPatch, payMarked } from "./actions.js";
 import { accountKey, addInvoice, linkInvoice, readInvoice, useInvoice } from "./faturas.js";
 import { PluggyClient, PluggyError, syncBanks } from "./pluggy.js";
 import { bundle, deliver, makeKeys, notesFor, readSubscription } from "./push.js";
+import { addReceipts } from "./recibos.js";
 import { Store } from "./store.js";
 import { makeView } from "./view.js";
 
@@ -97,7 +99,9 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
   function sync() {
     const keys = store.get("pluggy");
     if (!keys) throw new Refusal(409, "Ligue o Meu Pluggy primeiro.");
-    syncing ??= syncBanks({ client: new PluggyClient(keys, fetcher), items: keys.items, change })
+    const par = store.get("pluggy-par"), sources = [{ client: new PluggyClient(keys, fetcher), items: keys.items }];
+    if (par) sources.push({ client: new PluggyClient(par, fetcher), items: par.items, cardsOnly: true });
+    syncing ??= syncBanks({ sources, change })
       .then((r) => {
         store.set("sync", { at: new Date().toISOString(), error: r.error });
         return r;
@@ -107,6 +111,37 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       })
       .finally(() => { syncing = null; });
     return syncing;
+  }
+
+  // MARK: Assinaturas
+
+  const book = () => ({ ...emptyBook(), ...store.get("assinaturas") });
+
+  /** Recibo em dólar sem o valor em reais usa a cotação do Banco Central, uma vez por dia. */
+  async function readRate() {
+    const b = book();
+    if (!b.receipts.some((r) => r.currency === "USD") || b.rate?.day === dayOf(new Date())) return;
+    try {
+      const r = await fetcher("https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados/ultimos/1?formato=json", { signal: AbortSignal.timeout(15_000) });
+      const value = r.ok ? Number((await r.json())[0]?.valor) : 0;
+      if (value > 1 && value < 100) store.set("assinaturas", { ...book(), rate: { value, day: dayOf(new Date()) } });
+    } catch (e) { console.error("dólar:", e.message); }
+  }
+
+  /** As mudanças que a pessoa faz na lista. */
+  function changeBook({ acao, id, nome, valor, dia }) {
+    const b = book(), text = (x, max) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, max) : "");
+    if (acao === "anotar") {
+      const amount = Number.isSafeInteger(valor) ? valor : parseMoney(text(valor, 20).replace("R$", "")), name = text(nome, 40);
+      if (!name || !(amount > 0 && amount < 100_000_000) || !Number.isInteger(dia) || dia < 1 || dia > 31) throw new Refusal(400, "Preencha o nome, o valor e um dia de 1 a 31.");
+      if (b.manual.length >= 100) throw new Refusal(400, "Você já anotou assinaturas demais.");
+      b.manual = [...b.manual.filter((x) => subId(x.name) !== subId(name)), { id: newId(), name, amount, day: dia, since: dayOf(new Date()) }];
+      delete b.off[subId(name)];
+    } else if (acao === "apagar") b.manual = b.manual.filter((x) => x.id !== id);
+    else if (acao === "parar" && text(id, 100)) b.off[text(id, 100)] = dayOf(new Date());
+    else if (acao === "voltar") delete b.off[id];
+    else throw new Refusal(400, "Não entendi essa mudança.");
+    store.set("assinaturas", b);
   }
 
   // MARK: Avisos no celular
@@ -141,16 +176,17 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
 
   const timer = setInterval(() => {
     tellOnce().catch((e) => console.error("avisos:", e.message));
+    readRate();
     const last = store.get("sync");
     if (store.get("pluggy") && (!last || Date.now() - Date.parse(last.at) > SYNC_EVERY)) Promise.resolve().then(sync).catch((e) => console.error("sync:", e.message));
   }, 300_000);
   timer.unref();
 
   const invoices = () => (store.get("faturas") ?? []).filter((f) => !f.skip);
-  const mailbox = () => ({ invoices: invoices(), mail: store.sessions().some((s) => s.kind === "fatura") ? store.get("faturas-script") ?? {} : null });
+  const mailbox = () => ({ invoices: invoices(), mail: store.sessions().some((s) => s.kind === "fatura") ? store.get("faturas-script") ?? {} : null, book: book() });
   const status = () => {
-    const keys = store.get("pluggy"), last = store.get("sync");
-    return { rev: store.rev, pluggy: keys ? { items: keys.items, clientId: keys.clientId, at: last?.at ?? null, error: last?.error ?? null } : null,
+    const keys = store.get("pluggy"), par = store.get("pluggy-par"), last = store.get("sync");
+    return { rev: store.rev, pluggy: keys ? { items: keys.items, clientId: keys.clientId, at: last?.at ?? null, error: last?.error ?? null } : null, par: par ? { items: par.items, clientId: par.clientId } : null,
       notices: store.sessions().some((s) => s.kind === "aviso"),
       ...mailbox() };
   };
@@ -158,14 +194,14 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
   // MARK: App do iPhone
 
   // Uma versão nova do servidor pode mudar a conta sem mudar os dados, então o código também faz parte da marca.
-  const build = digest(["./public/kit.js", "./public/merchants.js", "./public/pagar.js", "./public/pix.js", "./view.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\0")).toString("base64url").slice(0, 10);
+  const build = digest(["./public/kit.js", "./public/merchants.js", "./public/pagar.js", "./public/pix.js", "./public/previsao.js", "./public/assinaturas.js", "./view.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\0")).toString("base64url").slice(0, 10);
   const banks = () => ({ on: !!store.get("pluggy"), error: store.get("sync")?.error ?? null });
 
   /** Os dados e as contas prontas. Se o app já tem esta leitura, volta só a marca. */
   function reading(mark = null) {
     const today = dayOf(new Date()), post = mailbox();
     // As faturas ficam fora dos dados, então também fazem parte da marca.
-    const now = `${store.rev}.${today}.${build}.${digest(JSON.stringify([post.invoices, !!post.mail])).toString("base64url").slice(0, 10)}`;
+    const now = `${store.rev}.${today}.${build}.${digest(JSON.stringify([post.invoices, !!post.mail, post.book])).toString("base64url").slice(0, 10)}`;
     if (mark === now) return { mark: now, banks: banks() };
     const { rev, data } = store.latest(), d = data ?? emptyData();
     return { mark: now, rev, data: d, view: makeView(d, today, post), banks: banks() };
@@ -281,19 +317,31 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       return QUESTIONS[body.question](store.latest().data ?? emptyData(), body.args ?? {}, dayOf(new Date()));
     } },
 
+    // Com `par`, são as chaves da outra pessoa do casal: dela só entram os cartões.
     "POST /api/pluggy": { async run({ body }) {
-      const old = store.get("pluggy"), text = (x) => String(x ?? "").trim();
+      const place = body.par === true ? "pluggy-par" : "pluggy", old = store.get(place), text = (x) => String(x ?? "").trim();
       const items = (Array.isArray(body.items) ? body.items : []).map(text).filter(Boolean).slice(0, 30);
       // Dá para trocar só os bancos sem colar o segredo de novo.
       const keys = { clientId: text(body.clientId), clientSecret: text(body.clientSecret) || (old?.clientId === text(body.clientId) ? old.clientSecret : ""), items };
       if (!keys.clientId || !keys.clientSecret || !items.length) throw new Refusal(400, "Faltou preencher um dos códigos.");
+      if (body.par === true && !store.get("pluggy")) throw new Refusal(409, "Ligue primeiro o seu Meu Pluggy.");
       const client = new PluggyClient(keys, fetcher);
       for (const id of items) await client.item(id);
-      store.set("pluggy", keys);
+      store.set(place, keys);
       return { result: await sync(), ...status() };
     } },
 
-    "DELETE /api/pluggy": { run() {
+    "DELETE /api/pluggy": { run({ query }) {
+      if (query.get("par")) {
+        const gone = new Set(store.get("pluggy-par")?.items);
+        store.set("pluggy-par", null);
+        change((d) => {
+          d.items = d.items.filter((i) => !gone.has(i.id));
+          for (const a of d.accounts) if (gone.has(a.itemId)) delete a.itemId;
+        });
+        return status();
+      }
+      store.set("pluggy-par", null);
       store.set("pluggy", null);
       store.set("sync", null);
       change((d) => {
@@ -359,12 +407,24 @@ export function createLastro({ dir, secret, code, secure = true, fetcher = fetch
       return status();
     } },
 
+    // Do navegador volta o estado. Do app, a leitura inteira.
+    "POST /api/assinaturas": { run({ body, session }) {
+      changeBook(body);
+      return session.kind === "app" ? { ...reading() } : status();
+    } },
+
     "POST /api/fatura": { kinds: ["fatura"], run({ body }) {
       // O script avisa quando termina uma volta, até sem fatura nova. É assim que a tela sabe que ele continua ligado.
       const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
       if (body.fim === true) {
-        store.set("faturas-script", { at: new Date().toISOString(), read: count(body.lidos), failed: count(body.falhas) });
+        store.set("faturas-script", { at: new Date().toISOString(), read: count(body.lidos), failed: count(body.falhas), receipts: body.recibos === true });
         return { nova: false };
+      }
+      if (Array.isArray(body.recibos)) {
+        const b = book(), n = addReceipts(b, body.recibos);
+        if (n) store.set("assinaturas", b);
+        readRate();
+        return { novos: n };
       }
       const f = readInvoice(body), list = store.get("faturas") ?? [];
       if (!f) throw new Refusal(400, "Não entendi esta fatura.");

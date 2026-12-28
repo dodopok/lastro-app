@@ -2,6 +2,7 @@
 import { CATEGORIES, CHOICES, FLEXIBLE, addDays, addStatement, amountIn, brl, cap, claim, full, isActive, isByHand, isOut, itemsDue, keyName, long, markPaid, newId, noted, parseItems, recategorize, receive, rule, setItems, shiftKey, stamp } from "../kit.js";
 import { readPix, toCopy } from "../pix.js";
 import { PixForm } from "./pay.js";
+import { NewSub, SubSheet } from "./subs.js";
 import { S, allowance, anchor, billOf, cardOf, catName, change, closeSheet, copy, go, incomeOf, openSheet, partnerName, payables, say } from "../state.js";
 import { BigMoney, CategoryChips, Chip, Chips, DayPicker, Field, Icon, MoneyField, Problem, RulePicker, Sheet, Switch, SwitchRow, Tip, fieldText, html, money, pieces, useState } from "../ui.js";
 
@@ -269,6 +270,6 @@ function Confirm({ id: c }) {
       <button class=${`big${c.calm ? "" : " danger"}`} style=${c.calm ? null : { background: "var(--red-soft)", color: "var(--red-ink)", minHeight: "56px" }} disabled=${busy || c.password && !password}>${c.action}</button><button type="button" class="big plain" onClick=${close}>Cancelar</button></form>`}<//>`;
 }
 
-const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, recebi: Received, pix: PixForm, arquivo: Statement, confirmar: Confirm };
-const sheetKey = ({ kind, id }) => (id && typeof id === "object" ? `${kind}:${id.id ?? id.item ?? `novo ${id.replaces ?? id.name ?? id.bill}`}` : `${kind}:${id}`);
+const KINDS = { lancamento: Transaction, conta: BillForm, entrada: IncomeForm, compra: ItemForm, colar: PasteItems, cartao: CardForm, parceiro: PartnerForm, dinheiro: Cash, recebi: Received, pix: PixForm, arquivo: Statement, confirmar: Confirm, assinatura: SubSheet, novaAssinatura: NewSub };
+const sheetKey = ({ kind, id }) => (Array.isArray(id) ? kind : id && typeof id === "object" ? `${kind}:${id.id ?? id.item ?? `novo ${id.replaces ?? id.name ?? id.bill}`}` : `${kind}:${id}`);
 export const Sheets = () => S.sheet && html`<${KINDS[S.sheet.kind]} key=${sheetKey(S.sheet)} id=${S.sheet.id} />`;

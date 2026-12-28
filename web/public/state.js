@@ -1,4 +1,5 @@
 // O estado da página: os dados, as contas prontas e a conversa com o servidor.
+import { subscriptions } from "./assinaturas.js";
 import { payList } from "./pagar.js";
 import { FLEXIBLE, CATEGORIES, Engine, dayOf, emptyData, mergeData, readData, round } from "./kit.js";
 
@@ -90,6 +91,21 @@ export async function pull() {
 
 /** O que há para pagar, já com as faturas que chegaram por e-mail. */
 export const payables = () => payList(S.engine, { invoices: S.server?.invoices, mail: S.server?.mail });
+
+/** As assinaturas: recibos do e-mail, o que se repete no banco e o que foi anotado. */
+export const subs = () => subscriptions(S.engine, S.server?.book);
+
+/** Muda a lista de assinaturas no servidor. */
+export async function bookChange(body) {
+  try {
+    S.server = await api("POST", "/api/assinaturas", body);
+    redraw();
+    return true;
+  } catch (e) {
+    say(e.message);
+    return false;
+  }
+}
 
 export async function refresh() {
   if (S.phase !== "dentro") return;

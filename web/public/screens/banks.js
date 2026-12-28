@@ -84,7 +84,8 @@ export function Banks() {
     ${loose.length > 0 && html`<${Block} title="Que cartão é este?" note="O Meu Pluggy trouxe estes cartões. Diga qual é qual pra eu ler as compras.">${loose.map((a) => html`<label class="field" key=${a.id} style=${{ marginBottom: "14px" }}>${a.name}
       <select value="" onChange=${(e) => e.currentTarget.value && linkCard(a, e.currentTarget.value === "novo" ? null : e.currentTarget.value)}><option value="">Escolher</option>${d.cards.filter((c) => !c.accountId).map((c) => html`<option key=${c.id} value=${c.id}>${c.name}</option>`)}<option value="novo">É um cartão novo</option></select></label>`)}<//>`}
     <${Block} title="Contas e cartões">${d.accounts.filter((a) => a.kind === "conta").map((a) => bank(a.id, a.name, `Saldo${a.itemId ? "" : " do arquivo"}: ${brl(a.balance)}`, !!a.itemId))}
-      ${d.cards.map((c) => bank(c.id, c.name, c.accountId ? "Cartão, lido pelo Meu Pluggy" : "Cartão, sem leitura automática", !!c.accountId))}<${AddRow} title=${p ? "Ligar outro banco" : "Ligar pelo Meu Pluggy"} onClick=${() => go("conectar")} /><//></div>
+      ${d.cards.map((c) => bank(c.id, c.name, c.accountId ? "Cartão, lido pelo Meu Pluggy" : "Cartão, sem leitura automática", !!c.accountId))}<${AddRow} title=${p ? "Ligar outro banco" : "Ligar pelo Meu Pluggy"} onClick=${() => go("conectar")} />
+      ${p && html`<${NavRow} icon="chave" title="Cartões de outra pessoa" sub=${S.server.par ? "Chaves ligadas" : "Com as chaves dela no Meu Pluggy"} onClick=${() => go("chaves-par")} />`}<//></div>
     <div><${Block} title="O que eu aprendi" top="16" note=${d.rules.length ? null : "Quando você marcar \"fazer igual da próxima vez\", a regra aparece aqui."}>${d.rules.map((r) => html`<div class="row" key=${r.id}><span style=${{ flex: 1 }}>${r.text}</span>
       <button class="round" aria-label=${`Esquecer a regra: ${r.text}`} onClick=${() => change("Regra esquecida", (x) => { x.rules = x.rules.filter((y) => y.id !== r.id); })}><${Icon} name="fechar" size="18" /></button></div>`)}<//>
     ${p && html`<${Block} top="20">${d.items.filter((i) => i.consentExpiresAt && i.consentExpiresAt < "2100").map((i) => { const day = dayOf(new Date(i.consentExpiresAt)); return html`<p class="small muted" key=${i.id}>${i.name}: autorização até ${long(day)} de ${ymd(day)[0]}</p>`; })}
@@ -97,8 +98,9 @@ export function Banks() {
 
 // MARK: Meu Pluggy
 
-export function PluggyForm({ done }) {
-  const p = S.server.pluggy, [id, setId] = useState(p?.clientId ?? ""), [secret, setSecret] = useState(""), [items, setItems] = useState(p?.items.join("\n") ?? "");
+/** Com `par`, são as chaves da outra pessoa do casal. */
+export function PluggyForm({ done, par = false }) {
+  const p = par ? S.server.par : S.server.pluggy, [id, setId] = useState(p?.clientId ?? ""), [secret, setSecret] = useState(""), [items, setItems] = useState(p?.items.join("\n") ?? "");
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [finished, setFinished] = useState(false), e = S.engine;
   const ids = items.split(/[\s,;]+/).filter(Boolean), same = p && id.trim() === p.clientId;
   if (finished) {
@@ -110,7 +112,7 @@ export function PluggyForm({ done }) {
       setBusy(true);
       setProblem("");
       try {
-        const { result, ...server } = await api("POST", "/api/pluggy", { clientId: id, clientSecret: secret, items: ids });
+        const { result, ...server } = await api("POST", "/api/pluggy", { clientId: id, clientSecret: secret, items: ids, ...(par && { par: true }) });
         S.server = server;
         await pull();
         setFinished(true);
@@ -118,7 +120,7 @@ export function PluggyForm({ done }) {
       } catch (x) { setProblem(x.message); }
       setBusy(false);
     }}><ol class="steps" style=${{ margin: 0, padding: 0 }}>
-      <li><h3>Conecte seus bancos lá</h3><p>No site do Meu Pluggy, entre e autorize cada banco. Cartão de outra pessoa precisa da autorização dela, uma vez.</p><a class="big quiet" href="https://meu.pluggy.ai" target="_blank" rel="noopener noreferrer">Abrir o Meu Pluggy<${Icon} name="fora" /></a></li>
+      <li><h3>${par ? "A outra pessoa conecta os bancos" : "Conecte seus bancos lá"}</h3><p>${par ? "No site do Meu Pluggy, ela cria a conta com o CPF dela e autoriza cada banco." : "No site do Meu Pluggy, entre e autorize cada banco. Cartão de outra pessoa entra pelas chaves dela, em Bancos e regras."}</p><a class="big quiet" href="https://meu.pluggy.ai" target="_blank" rel="noopener noreferrer">Abrir o Meu Pluggy<${Icon} name="fora" /></a></li>
       <li><h3>Ligue o Acesso à API</h3><p>No menu Acesso à API, ative e escolha quais bancos o Lastro pode ler.</p></li>
       <li><h3>Cole os códigos aqui</h3><div class="stack"><${Field} label="Client ID" placeholder="Código do Meu Pluggy" spellcheck=${false} value=${id} onInput=${setId} />
         <${Field} label="Client Secret" type="password" autocomplete="new-password" placeholder=${same ? "Já guardado. Preencha só se mudou" : "Código secreto"} value=${secret} onInput=${setSecret} />
@@ -128,6 +130,17 @@ export function PluggyForm({ done }) {
 }
 
 export const Connect = () => html`<${Page} title="Ligar o Meu Pluggy" lead="Você faz isso uma vez. Depois os gastos chegam sozinhos, todo dia." up="bancos"><${Block} top="24"><${PluggyForm} done=${() => go("bancos")} /><//><//>`;
+
+export function ConnectPartner() {
+  const off = () => openSheet("confirmar", { id: "desligar-par", title: "Desligar as chaves da outra pessoa?", text: "Os lançamentos ficam. Só param de chegar novos.", action: "Desligar", async run() {
+    S.server = await api("DELETE", "/api/pluggy?par=1");
+    await pull();
+    say("Chaves desligadas");
+    go("bancos");
+  } });
+  return html`<${Page} title="Chaves de outra pessoa" lead="Pra ler os cartões de quem divide as contas com você." up="bancos"><${Block} top="20"><div class="tip narrow"><b>Antes de ligar</b><p class="small">Só ligue com a autorização dela. As regras do plano grátis do Pluggy falam dos próprios dados, então confirme com eles que os cartões dela podem aparecer aqui.</p><p class="small">Daqui entram só os cartões. A conta e o saldo dela ficam de fora.</p></div><//>
+    <${Block} top="24"><${PluggyForm} par done=${() => go("bancos")} />${S.server.par && html`<button class="big danger" onClick=${off}>Desligar</button>`}<//><//>`;
+}
 
 // MARK: Arquivos
 
@@ -236,7 +249,7 @@ export function Settings() {
       <${NavRow} icon="parceiro" title=${d.partner ? partnerName() : "Dividir com alguém"} sub="Mesada, faturas e Pix em casal" onClick=${() => (d.partner ? go("parceiro") : openSheet("parceiro"))} />
       <${NavRow} icon="fatura" title="Cartões e dívidas" sub=${d.cards.length === 1 ? "1 cartão" : `${d.cards.length} cartões`} onClick=${() => go("cartoes")} />
       ${d.incomes.length > 0 && html`<label class="row"><${Tile} icon="calendario" /><${Lines} title="O mês começa com" /><span class="field" style=${{ flex: "0 1 190px" }}><select value=${anchor()?.id} onChange=${(ev) => { const id = ev.currentTarget.value; change(null, (x) => { x.settings.anchorIncomeId = id; }); }}>${d.incomes.map((i) => html`<option key=${i.id} value=${i.id}>${i.name}</option>`)}</select></span></label>`}<//>
-    <${Block} title="Bancos"><${NavRow} icon="avisos" title="Gastos na hora" sub="Avisos do banco no iPhone" onClick=${() => go("avisos")} /><${NavRow} icon="fatura" title="Faturas por e-mail" sub=${S.server.mail ? "Ligado" : "O código de cada conta, sem entrar no site"} onClick=${() => go("faturas")} /><${NavRow} icon="bancos" title="Bancos e regras" sub=${d.rules.length === 1 ? "1 regra aprendida" : `${d.rules.length} regras aprendidas`} onClick=${() => go("bancos")} /><//></div>
+    <${Block} title="Bancos"><${NavRow} icon="avisos" title="Gastos na hora" sub="Avisos do banco no iPhone" onClick=${() => go("avisos")} /><${NavRow} icon="fatura" title="Faturas e recibos por e-mail" sub=${S.server.mail ? "Ligado" : "O código de cada conta e as suas assinaturas"} onClick=${() => go("faturas")} /><${NavRow} icon="bancos" title="Bancos e regras" sub=${d.rules.length === 1 ? "1 regra aprendida" : `${d.rules.length} regras aprendidas`} onClick=${() => go("bancos")} /><//></div>
     <div><${Block} title="Avisos" top="16"><${Push} />
       <${SwitchRow} title="Lembretes" sub="Conferir à noite, preparar o mês e resumo de segunda" on=${d.settings.reminder} onChange=${(on) => change(null, (x) => { x.settings.reminder = on; })} />
       <${SwitchRow} title="Limites" sub="Quando uma categoria vai acabar ou passou" on=${d.settings.limitAlert} onChange=${(on) => change(null, (x) => { x.settings.limitAlert = on; })} /><//>
