@@ -86,6 +86,25 @@ enum Example {
         #expect(e.payment(for: e.paySoon[0].bill)?.id == e.paySoon[0].id || e.pending(e.paySoon[0].bill) != e.next)
     }
 
+    @Test func readsTheHomeAndTheCalendar() throws {
+        let e = Example.engine, o = try #require(e.outlook), s = try #require(e.subscriptions), m = s.months[s.now]
+        #expect(o.days[o.now].day == e.today && o.days[o.now].balance == e.balance && o.whatIf.count == 3)
+        #expect(e.rhythm?.lines.isEmpty == false && e.week.count == 7 && e.week[0].day == e.today)
+        #expect(m.key == "2026-12" && m.items.allSatisfy { s[$0.sub] != nil } && m.byDay[24]?.first?.sub == "netflix")
+        #expect(s["netflix"]?.price(Money(cents: 4490)) == "R$ 44,90")
+        #expect(e.today.near(e.today) == "Hoje, dia 21" && e.today.adding(days: 3).near(e.today) == "Quinta, dia 24")
+    }
+
+    @Test func opensAReadingWithoutTheHome() throws {
+        let e = try paying { v in for k in ["outlook", "rhythm", "week", "subs"] { v[k] = nil } }
+        #expect(e.outlook == nil && e.rhythm == nil && e.week.isEmpty && e.subscriptions == nil)
+    }
+
+    @Test func bookRequest() throws {
+        let o = try JSONSerialization.jsonObject(with: JSON.encoder.encode(BookChange.add("Netflix", Money(cents: 4490), day: 9))) as! [String: Any]
+        #expect(o["acao"] as? String == "anotar" && o["nome"] as? String == "Netflix" && o["valor"] as? Int == 4490 && o["dia"] as? Int == 9 && o["id"] == nil)
+    }
+
     @Test func payRequest() throws {
         let raw = try JSON.encoder.encode(ChangeRequest(action: .pay(billId: "luz", month: "2026-12", amount: Money(cents: 14050), day: Day(2026, 12, 29))))
         let o = try JSONSerialization.jsonObject(with: raw) as! [String: Any], args = o["args"] as! [String: Any]

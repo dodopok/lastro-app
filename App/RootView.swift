@@ -92,6 +92,8 @@ extension View {
             case .conectar: ConnectScreen()
             case .web: WebScreen()
             case .pagar: PayScreen()
+            case .assinaturas: SubscriptionsScreen()
+            case .fontes: SourcesScreen()
             }
         }
     }
@@ -230,6 +232,8 @@ enum DebugStart {
         case "conectar": router.go(.conectar)
         case "web": router.go(.web)
         case "pagar": router.go(.pagar)
+        case "assinaturas": router.go(.assinaturas)
+        case "fontes": router.go(.fontes)
         default: break
         }
     }

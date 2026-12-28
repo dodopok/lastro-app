@@ -149,6 +149,11 @@ public struct Reading: Decodable, Equatable, Sendable {
     var paydays: [String: [String: Day]]
     /// Falta na leitura que uma versão anterior guardou.
     var pay: Pay?
+    /// A curva do saldo, o ritmo, a semana e as assinaturas. Faltam na leitura que uma versão anterior guardou.
+    var outlook: Outlook?
+    var rhythm: Rhythm?
+    var week: [WeekDay]?
+    var subs: Subscriptions?
     public var reminders: [Reminder]
     public var news: [News]
 

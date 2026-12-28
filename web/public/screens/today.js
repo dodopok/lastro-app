@@ -1,17 +1,9 @@
 // Hoje, Conselhos e Posso comprar?
-import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, markPaid, round, short, sum } from "../kit.js";
-import { S, billOf, change, go, incomeOf, limit, openSheet, payables } from "../state.js";
-import { BigMoney, Block, CategoryRow, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, Strip, html, useState } from "../ui.js";
-
-function explain(e) {
-  const days = e.daysToNext === 1 ? "falta 1 dia" : `faltam ${e.daysToNext} dias`;
-  if (!S.data.accounts.length) return "Ligue o banco ou traga um extrato pra eu saber quanto tem na conta.";
-  const { reason, openBills } = e.safe, has = `Tem ${brl(e.balance)} na conta e ${days} pro próximo salário.`;
-  const open = openBills > 0 ? ` Já separei ${brl0(openBills)} pras contas em aberto.` : "";
-  if (reason === "limit") return `É o que cabe nos seus limites. ${has}`;
-  if (reason === "over") return `Os limites de ${e.current.name} já acabaram e ${days} pro próximo salário.`;
-  return (reason === "empty" ? "O que está na conta já tem destino. " : "") + has + open;
-}
+import { CATEGORIES, FLEXIBLE, brl, brl0, cap, emptyPlan, full, long, markPaid, round, sum } from "../kit.js";
+import { outlook, rhythm, week } from "../previsao.js";
+import { S, billOf, change, go, incomeOf, limit, openSheet, payables, subs } from "../state.js";
+import { BigMoney, Block, Chips, Hero, Icon, Meter, NavRow, Page, Rolling, html, useState } from "../ui.js";
+import { Curve, Rhythm, SubsCard, Week } from "./outlook.js";
 
 const Band = ({ title, sub, onClick }) => html`<button class="band" onClick=${onClick}><span><b>${title}</b><small>${sub}</small></span><${Icon} name="seta" /></button>`;
 const BROKEN = ["LOGIN_ERROR", "OUTDATED", "WAITING_USER_INPUT"];
@@ -24,37 +16,41 @@ function Alert({ a }) {
     ${a.kind === "pace" && html`<button class="big quiet" onClick=${() => go(`extrato/${a.category}`)}>Ver os gastos</button>`}</article>`;
 }
 
+const NO_BANK = "Ligue o banco ou traga um extrato pra eu saber quanto tem na conta.";
+
+/** O número do dia, a curva do mês e o "e se eu gastar hoje". */
+function Outlook({ e, o }) {
+  const [amount, setAmount] = useState(null), [sel, setSel] = useState(null), test = o.whatIf.find((x) => x.amount === amount), day = sel === null ? null : o.days[sel];
+  const balance = day && day.balance - (sel > o.now ? test?.amount ?? 0 : 0);
+  const [text, strong] = day ? [`${cap(long(day.day))}, ${sel > o.now ? "deve ter" : "tinha"} ${brl0(balance)}.`, day.note] : test ? [test.text, test.insight] : [o.why, o.insight];
+  return html`<div class="today"><div><h1 class="ask" tabindex="-1">Pode gastar hoje</h1><${Hero} value=${test ? test.perDay : e.safe.perDay} />
+      <p class="readout" aria-live="polite">${text} <b>${strong}</b></p></div>
+    <div><${Curve} o=${o} spend=${amount} sel=${sel} onSel=${setSel} />
+      <div class="whatif"><span>E se eu gastar hoje</span>${o.whatIf.map((x) => html`<button key=${x.amount} aria-pressed=${String(x.amount === amount)} onClick=${() => setAmount(x.amount === amount ? null : x.amount)}>${brl0(x.amount)}</button>`)}</div></div></div>`;
+}
+
+const Shortcut = ({ icon, title, onClick }) => html`<button onClick=${onClick}><${Icon} name=${icon} size="22" />${title}</button>`;
+
 export function Today() {
-  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], top = e.lines(e.current).slice(0, 3), { now } = payables(), broken = S.data.items.find((i) => BROKEN.includes(i.status));
+  const e = S.engine, n = e.questions.length, plan = S.data.plans[e.next.key], { now } = payables(), broken = S.data.items.find((i) => BROKEN.includes(i.status));
+  const o = outlook(e), r = rhythm(e), list = subs(), days = week(e, list);
   return html`<div class="page">
     <header class="dark head">
       <div class="top" style=${{ padding: 0 }}><p class="strong">${cap(full(e.today))}</p><button class="round" aria-label="Ajustes" onClick=${() => go("ajustes")}><${Icon} name="ajustes" /></button></div>
-      <div class="today" style=${{ marginTop: "14px" }}>
-        <div><h1 class="soft strong" style=${{ font: "600 17px/1.4 Texto" }} tabindex="-1">Pode gastar hoje</h1><${Hero} value=${e.safe.perDay} />
-          <p class="soft" style=${{ marginTop: "8px" }}>${explain(e)}</p>
-          ${e.limitsActive && e.safe.reason !== "over" && html`<p class="pill">Até o próximo salário, seus limites ainda têm ${brl0(Math.max(0, e.limitsTotal - e.flexSpent(e.current)))}</p>`}</div>
-        ${S.data.accounts.length > 0 && html`<div><${Strip} values=${e.balances(e.current)} days=${e.current.length} />
-          <div class="ends"><span>${e.current.received ? "Salário caiu" : "Começo"}, ${short(e.current.start)}</span><span>Próximo, ${short(e.next.start)}</span></div></div>`}
-      </div>
+      ${o ? html`<${Outlook} e=${e} o=${o} />` : html`<div class="today"><div><h1 class="ask" tabindex="-1">Pode gastar hoje</h1><${Hero} value=${e.safe.perDay} /><p class="readout">${NO_BANK}</p></div></div>`}
     </header>
     ${broken && html`<${Band} title=${`${broken.name} parou de atualizar`} sub="Entre no Meu Pluggy e autorize de novo" onClick=${() => go("bancos")} />`}
     ${now.length > 0 && html`<${Band} title=${now.length === 1 ? "1 conta pra pagar" : `${now.length} contas pra pagar`} sub=${`${brl0(sum(now, (x) => x.amount))}. Eu copio o Pix de cada uma`} onClick=${() => go("pagar")} />`}
-    ${n > 0 ? html`<${Band} title=${n === 1 ? "1 coisa pra conferir" : `${n} coisas pra conferir`} sub=${`Os outros ${e.understood} lançamentos já entendi`} onClick=${() => go("conferir")} />`
-      : S.data.transactions.length > 0 && html`<p class="band calm" style=${{ justifyContent: "flex-start", fontWeight: 600 }}><${Icon} name="certo" />Tudo conferido com o banco</p>`}
+    ${n > 0 && html`<${Band} title=${n === 1 ? "1 coisa pra conferir" : `${n} coisas pra conferir`} sub="O resto eu já entendi sozinho" onClick=${() => go("conferir")} />`}
     ${e.alerts.length > 0 && html`<${Block} title="Pra resolver" top="20"><div class="alerts">${e.alerts.map((a) => html`<${Alert} key=${a.id} a=${a} />`)}</div><//>`}
     <div class="grid">
-      <${Block} top="20">
-        <${NavRow} icon="contas" title=${plan?.done ? `${e.next.title} está planejado` : `Prepare ${e.next.name} até ${long(e.next.start)}`}
-          sub=${plan?.done ? `Sobra prevista: ${brl0(e.forecast(e.next).left)}` : "5 passos, já preenchidos"} onClick=${() => go("preparar")} />
-        <${NavRow} icon="renda" title="Recebi" sub="Salário ou outro dinheiro que já caiu na conta" onClick=${() => openSheet("recebi")} />
-        <${NavRow} icon="comprar" title="Posso comprar?" sub="Veja o efeito nos próximos meses" onClick=${() => go("comprar")} />
-        <${NavRow} icon="conselhos" title="Conselhos" sub=${e.advice[0]?.title ?? "Aparecem quando houver gastos"} onClick=${() => go("conselhos")} />
-        <${NavRow} icon="mais" title="Anotar gasto em dinheiro" sub="O resto chega pelo banco" onClick=${() => openSheet("dinheiro")} />
-      <//>
-      <${Block} title=${e.limitsActive ? `Seus limites de ${e.current.name}` : "Pra onde foi"} link="Ver o mês" onLink=${() => go("mes")}>
-        ${top.map((l) => html`<${CategoryRow} key=${l.category} line=${l} onClick=${() => go(`extrato/${l.category}`)} />`)}
-        ${!top.length && html`<p class="soft">Nenhum gasto do dia a dia neste mês.</p>`}
-      <//>
+      <div>${r && html`<${Block} title=${`Seu ritmo em ${r.name}`} link="Ver o mês" onLink=${() => go("mes")}><${Rhythm} r=${r} /><//>`}
+        <${Block} top="20"><div class="shortcuts"><${Shortcut} icon="renda" title="Recebi" onClick=${() => openSheet("recebi")} /><${Shortcut} icon="mais" title="Anotar gasto" onClick=${() => openSheet("dinheiro")} />
+          <${Shortcut} icon="contas" title=${plan?.done ? `${e.next.title} pronto` : `Preparar ${e.next.name}`} onClick=${() => go("preparar")} /></div><//></div>
+      <div><${Block} title="Próximos 7 dias"><${Week} days=${days} /><//>
+        <${Block} top="20"><${SubsCard} r=${list} /><//>
+        <${Block} top="16"><${NavRow} icon="comprar" title="Posso comprar?" sub="Veja o efeito nos próximos meses" onClick=${() => go("comprar")} />
+          <${NavRow} icon="conselhos" title="Conselhos" sub=${e.advice[0]?.title ?? "Aparecem quando houver gastos"} onClick=${() => go("conselhos")} /><//></div>
     </div>
   </div>`;
 }

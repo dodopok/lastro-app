@@ -1,6 +1,8 @@
 // As contas prontas para o app do iPhone. O app não calcula nada: mostra o que sai daqui.
 // Um app antigo continua lendo respostas novas, então aqui só se acrescenta campo. Nunca tire, renomeie nem mude o tipo de um.
+import { subscriptions } from "./public/assinaturas.js";
 import { isPaid, payList } from "./public/pagar.js";
+import { outlook, rhythm, week } from "./public/previsao.js";
 import { toCopy } from "./public/pix.js";
 import { CATEGORIES, Engine, FLEXIBLE, addDays, brl, brl0, dayAt, isByHand, labelKey, long, round, rule, ruleKind, ruleNumber, sum, unlinkedCards, weekday, ymd } from "./public/kit.js";
 
@@ -101,9 +103,13 @@ function news(e, invoices = []) {
   return out;
 }
 
-/** `mail` traz as faturas que chegaram por e-mail: { invoices, mail }. */
+/** Tira os nulos de dentro das assinaturas, que o app lê como campo que falta. */
+const neat = (s) => s && tidy({ ...s, list: s.list.map(tidy), months: s.months.map((m) => ({ ...m, items: m.items.map(tidy) })) });
+
+/** `mail` traz o que chegou por e-mail: { invoices, mail, book }. */
 export function makeView(data, today, mail = {}) {
   const e = new Engine(data, today), past = new Set(e.withData), carried = e.carried;
+  const subs = subscriptions(e, mail.book), ahead = outlook(e);
   const near = e.cycles.slice(Math.max(0, e.index - 1), e.index + AHEAD + 1), shown = e.cycles.filter((c) => past.has(c) || near.includes(c));
   return tidy({
     v: 1, today, now: shown.indexOf(e.current), withData: e.withData.map((c) => c.key), daysToNext: e.daysToNext,
@@ -125,5 +131,6 @@ export function makeView(data, today, mail = {}) {
     unclaimed: e.unclaimed.map((u) => ({ pattern: u.pattern, list: ids(u.list), total: u.total })),
     invoices: by(data.cards, (c) => { const i = e.invoice(c); return i && { closes: i.closes, due: i.due, purchases: ids(i.purchases), total: i.total, committed: e.committed(c) }; }),
     unlinked: ids(unlinkedCards(data)), alerts: e.alerts, advice: advice(e), paydays: paydays(e, near), reminders: reminders(e), news: news(e, mail.invoices), pay: paying(e, mail),
+    outlook: ahead && { ...ahead, days: ahead.days.map(tidy) }, rhythm: rhythm(e), week: week(e, subs).map((d) => ({ ...d, items: d.items.map(tidy) })), subs: neat(subs),
   });
 }

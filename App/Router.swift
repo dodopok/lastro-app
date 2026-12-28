@@ -5,7 +5,7 @@ import SwiftUI
 enum AppTab: Hashable { case hoje, extrato, contas, mes }
 
 enum Route: Hashable {
-    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web, pagar
+    case conselhos, comprar, entradas, parceiro, cartoes, limites, ajustes, avisos, bancos, conectar, web, pagar, assinaturas, fontes
     case cartao(String)
     case divida(String)
 }
@@ -29,6 +29,9 @@ enum Sheet: Identifiable, Hashable {
     case recebi
     /// O Pix de uma conta.
     case pix(String)
+    /// As assinaturas de um dia do calendário.
+    case assinatura(ids: [String], day: Day?)
+    case novaAssinatura
 
     var id: Self { self }
 }
@@ -143,6 +146,8 @@ struct Host: ViewModifier {
                 case .dinheiro: CashSheet()
                 case .recebi: ReceivedSheet()
                 case .pix(let id): PixSheet(id: id)
+                case .assinatura(let ids, let day): SubscriptionSheet(ids: ids, day: day)
+                case .novaAssinatura: NewSubscriptionSheet()
                 }
             }
     }

@@ -387,6 +387,20 @@ final class AppStore {
 
     func setLimit(_ c: Cat, _ m: Money) { setLimits { $0[c.rawValue] = m } }
 
+    // MARK: Assinaturas
+
+    /// Elas moram no servidor, fora dos dados: a mudança vai direto e volta com o calendário novo.
+    func book(_ change: BookChange, _ message: String) async throws {
+        let web = try client()
+        await settle()
+        moves += 1
+        let n = moves, key = server, fresh = try await web.book(change)
+        guard server == key else { return }
+        // Outra mudança saiu enquanto esta ia: lê de novo em vez de voltar atrás na tela.
+        if n == moves { adopt(fresh) } else { await refresh() }
+        say(message)
+    }
+
     // MARK: Perguntas ao servidor
 
     private func client() throws -> ServerClient {

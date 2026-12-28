@@ -45,9 +45,9 @@ export const Rolling = ({ value }) => brl0(useCount(value));
 // MARK: Estrutura
 
 /** Uma tela que abre por cima de uma aba. */
-export function Page({ title, lead, up, children }) {
+export function Page({ title, lead, up, action, children }) {
   return html`<div class="page">
-    <header class="top"><button class="round" aria-label="Voltar" onClick=${() => back(up)}><${Icon} name="volta" size="22" /></button></header>
+    <header class="top"><button class="round" aria-label="Voltar" onClick=${() => back(up)}><${Icon} name="volta" size="22" /></button>${action}</header>
     <div class="block" style=${{ marginTop: "10px" }}><h1 class="t1" tabindex="-1">${title}</h1></div>
     ${lead && html`<p class="lead">${lead}</p>`}
     ${children}

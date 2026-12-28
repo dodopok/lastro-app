@@ -41,7 +41,7 @@ LASTRO_SECRET=$(openssl rand -hex 32) LASTRO_CODE=TESTE-1234 LASTRO_INSECURE=1 n
 
 ### Onde ficam as contas
 
-As contas existem num lugar só, `web/public/kit.js`. Corrigiu uma, ela vale na web e no app assim que o servidor é publicado.
+As contas existem num lugar só, `web/public/kit.js` e os módulos ao lado dele. Corrigiu uma, ela vale na web e no app assim que o servidor é publicado.
 
 - `web/view.js` monta a leitura do app: todos os números que as telas mostram, já prontos. Um app antigo continua lendo respostas
   novas, então ali só se acrescenta campo. Nunca tire, renomeie nem mude o tipo de um.
@@ -63,8 +63,21 @@ No iPhone é a mesma tela, em Hoje e em Contas: a lista e os códigos vêm pront
 
 Quando a fatura chega por e-mail, `#/faturas` monta um script do Google Apps Script para você colar na sua conta. Ele roda lá, de hora
 em hora, lê só os remetentes escolhidos e manda ao Lastro só o código, o valor, o vencimento, o remetente e o número da conta. O servidor
-nunca vê a senha nem os e-mails. A chave do script só serve para mandar fatura. Uma fatura só entra sozinha na conta se o Gmail
+nunca vê a senha nem os e-mails. A chave do script só serve para mandar faturas e recibos. Uma fatura só entra sozinha na conta se o Gmail
 confirmou o remetente e se quem recebe é o mesmo de antes; fora disso, a tela pergunta.
+
+## Hoje e assinaturas
+
+`web/public/previsao.js` faz o que a tela Hoje mostra de cara: a curva do saldo até o próximo salário (contas e entradas com data, mais
+o ritmo de gasto), o "e se eu gastar hoje", o ritmo do mês e os próximos sete dias.
+
+`web/public/assinaturas.js` monta o calendário de `#/assinaturas` com três fontes: os recibos do e-mail, o que se repete no banco e nos
+cartões, e o que foi anotado à mão. O mesmo script do Gmail pode ler os recibos da Apple, do Google Play e da Stripe. Ele só usa os que o
+Gmail confirmou e manda o nome do serviço, o valor, as datas e o final do cartão (`web/recibos.js` confere). Valor em dólar vira real pela
+cotação do Banco Central. Recibos e anotações ficam fora do documento, porque um app antigo apaga campos que não conhece.
+
+O Meu Pluggy aceita um CPF por conta. Pra ler os cartões de quem divide as contas com você, `#/chaves-par` guarda um segundo par de
+chaves, com a autorização dela. Desse par só entram os cartões, nunca a conta nem o saldo.
 
 ## Como os gastos entram
 

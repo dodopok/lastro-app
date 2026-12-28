@@ -7,6 +7,9 @@ struct TodayScreen: View {
     @Environment(\.openSheet) private var openSheet
     @Environment(\.zoom) private var zoom
 
+    @State private var day: Int?
+    @State private var spend: Int?
+
     private var e: Engine { store.engine }
 
     var body: some View {
@@ -17,22 +20,26 @@ struct TodayScreen: View {
                 if !e.alerts.isEmpty {
                     Block("Pra resolver", top: 20) { VStack(spacing: 12) { ForEach(e.alerts) { AlertCard(alert: $0) } } }
                 }
-                VStack(spacing: 0) {
-                    NavRow(title: plan?.done == true ? "\(e.next.title) está planejado" : "Prepare \(e.next.name) até \(e.next.start.long)",
-                           sub: plan?.done == true ? "Sobra prevista: \(BRL.rounded(e.forecast(e.next).left))" : "5 passos, já preenchidos",
-                           symbol: "calendar.badge.checkmark") { router.cover = .preparar }
+                if let r = e.rhythm {
+                    Block("Seu ritmo em \(r.name)", link: "Ver o mês", action: { router.showMonth(nil) }) { RhythmCard(rhythm: r) }
+                }
+                if !e.week.isEmpty { Block("Próximos 7 dias") { WeekCard(days: e.week) } }
+                Block(top: 28) { SubscriptionsCard(subs: e.subscriptions) { router.go(.assinaturas) } }
+                HStack(spacing: 10) {
+                    ShortcutTile(title: "Recebi", symbol: "banknote") { openSheet(.recebi) }
+                    ShortcutTile(title: "Anotar gasto", symbol: "square.and.pencil") { openSheet(.dinheiro) }
+                    ShortcutTile(title: plan?.done == true ? "\(e.next.title) pronto" : "Preparar \(e.next.name)", symbol: "calendar.badge.checkmark") { router.cover = .preparar }
                         .zoomSource("preparar", in: zoom)
-                    NavRow(title: "Recebi", sub: "Salário ou outro dinheiro que já caiu na conta", symbol: "banknote") { openSheet(.recebi) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                VStack(spacing: 0) {
                     NavRow(title: "Posso comprar?", sub: "Veja o efeito nos próximos meses", symbol: "plus.forwardslash.minus") { router.go(.comprar) }
                     NavRow(title: "Conselhos", sub: e.advice.first?.title ?? "Aparecem quando houver gastos", symbol: "lightbulb") { router.go(.conselhos) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
-                Block(e.limitsActive ? "Seus limites de \(e.current.name)" : "Pra onde foi", link: "Ver o mês", action: { router.showMonth(nil) }) {
-                    let top = e.lines(in: e.current).prefix(3)
-                    ForEach(top) { l in CategoryRow(line: l) { router.show(.categoria(l.category)) } }
-                    if top.isEmpty { Text("Nenhum gasto do dia a dia neste mês.").font(.body(16)).foregroundStyle(Tone.soft).padding(.vertical, 12) }
-                }
             }
             .padding(.bottom, 40)
         }
@@ -58,38 +65,42 @@ struct TodayScreen: View {
 
     // MARK: Topo
 
+    /// O dia que o dedo está lendo na curva, e o valor do "e se".
+    private var tested: Outlook.Test? { e.outlook?.whatIf.first { $0.amount.cents == spend } }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Pode gastar hoje").font(.body(17, .semibold)).foregroundStyle(Tone.onDark)
-            HeroMoney(value: e.safe.perDay).padding(.top, 2)
-            Text(explain).font(.body(15)).foregroundStyle(Tone.onDark).lineSpacing(3).padding(.top, 8)
-                .contentTransition(.opacity)
-            if e.limitsActive, e.safe.reason != .over {
-                let left = max(.zero, e.limitsTotal - e.flexSpent(in: e.current))
-                Text("Até o próximo salário, seus limites ainda têm \(BRL.rounded(left))")
-                    .font(.body(15, .semibold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(Tone.darkTile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(.top, 16)
-            }
-            if !store.data.accounts.isEmpty {
-                BalanceStrip(values: e.balances(in: e.current), days: e.current.length).padding(.top, 20)
-                HStack {
-                    Text(e.current.received ? "Salário caiu, \(e.current.start.short)" : "Começo, \(e.current.start.short)")
-                    Spacer()
-                    Text("Próximo, \(e.next.start.short)")
-                }
-                .font(.body(13)).foregroundStyle(Tone.onDark).padding(.top, 10)
+            HeroMoney(value: tested?.perDay ?? e.safe.perDay).padding(.top, 2)
+            if let o = e.outlook {
+                readout(o).font(.body(15)).foregroundStyle(Tone.onDark).lineSpacing(3)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading).padding(.top, 8)
+                BalanceCurve(outlook: o, spend: tested?.amount ?? .zero, day: $day).padding(.top, 12)
+                WhatIfRow(tests: o.whatIf, spend: $spend).padding(.top, 14)
+            } else {
+                Text(explain).font(.body(15)).foregroundStyle(Tone.onDark).lineSpacing(3).padding(.top, 8)
             }
         }
         .monospacedDigit()
         .padding(.horizontal, 20)
         .padding(.top, 12)
-        .padding(.bottom, 24)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Sobe além da tela para o puxão mostrar petróleo, não o fundo claro.
         .background(alignment: .bottom) { Tone.petrol.frame(height: 1400) }
+    }
+
+    private func readout(_ o: Outlook) -> Text {
+        var text = o.why, strong = o.insight
+        if let day, o.days.indices.contains(day) {
+            let p = o.days[day], late = day > o.now
+            text = "\(p.day.long), \(late ? "deve ter" : "tinha") \(BRL.rounded(late ? p.balance - (tested?.amount ?? .zero) : p.balance))."
+            strong = p.note ?? ""
+        } else if let tested {
+            text = tested.text
+            strong = tested.insight
+        }
+        return Text("\(text) \(Text(strong).font(.body(15, .bold)).foregroundStyle(.white))")
     }
 
     private var explain: String {
@@ -126,21 +137,10 @@ struct TodayScreen: View {
             band(bills.count == 1 ? "1 conta pra pagar" : "\(bills.count) contas pra pagar", "\(BRL.rounded(bills.sum(\.amount))). Eu copio o Pix de cada uma", Tone.orange) { router.go(.pagar) }
         }
         if n > 0 {
-            band(n == 1 ? "1 coisa pra conferir" : "\(n) coisas pra conferir", "Os outros \(e.understood) lançamentos já entendi", Tone.orange) {
+            band(n == 1 ? "1 coisa pra conferir" : "\(n) coisas pra conferir", "O resto eu já entendi sozinho", Tone.orange) {
                 router.cover = .conferir
             }
             .zoomSource("conferir", in: zoom)
-        } else if !store.data.transactions.isEmpty {
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark").font(.system(size: 18, weight: .bold)).symbolEffect(.bounce, value: n)
-                Text("Tudo conferido com o banco").font(.body(16, .semibold))
-                Spacer()
-            }
-            .foregroundStyle(Tone.ink)
-            .padding(.horizontal, 20)
-            .frame(minHeight: 60)
-            .background(Tone.tile)
-            .transition(.opacity)
         }
     }
 

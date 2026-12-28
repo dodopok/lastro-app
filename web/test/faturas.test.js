@@ -96,7 +96,7 @@ test("o script lê a fatura e manda só a cobrança", () => {
     s.run("ligar");
     assert.deepEqual(s.sent[0].body, { de: FROM, data: "2027-01-01T12:00:00.000Z", conferido: true, codigo: code("a"), conta: "1000200030", valor: "118,40", vencimento: "10/01/2027" });
     assert.ok(readInvoice(s.sent[0].body, NOW));
-    assert.deepEqual(s.sent[1].body, { fim: true, lidos: 1, falhas: 0 });
+    assert.deepEqual(s.sent[1].body, { fim: true, lidos: 1, falhas: 0, recibos: false });
     assert.equal(s.sent[0].auth, "Bearer chave");
   }
 });
@@ -126,7 +126,7 @@ test("sem Pix, o script usa o código de barras; sem nada, conta como falha", ()
   const s = script([message({ html: HTML("") }), message({ html: "<p>Sua fatura chegou. Veja no site.</p>" })]);
   s.run("procurar");
   assert.equal(s.sent[0].body.codigo, "812345678901234567890123456789012345678901234567");
-  assert.deepEqual(s.sent[1].body, { fim: true, lidos: 2, falhas: 1 });
+  assert.deepEqual(s.sent[1].body, { fim: true, lidos: 2, falhas: 1, recibos: false });
   assert.ok(!/gmail\.(modify|send)|mail\.google\.com/.test(MANIFEST));
 });
 

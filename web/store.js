@@ -71,11 +71,13 @@ export class Store {
   erase() {
     this.db.exec("DELETE FROM docs");
     this.set("pluggy", null);
+    this.set("pluggy-par", null);
     this.set("sync", null);
     this.set("told", null);
     this.set("faturas", null);
     this.set("faturas-contas", null);
     this.set("faturas-script", null);
+    this.set("assinaturas", null);
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
   }
 

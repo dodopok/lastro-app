@@ -21,13 +21,13 @@ final class ScreensTests: XCTestCase {
 
     func testFotos() {
         let screens = ["hoje", "extrato", "contas", "mes", "mes-que-vem", "conferir", "preparar", "conselhos", "comprar", "entradas", "parceiro",
-                       "cartoes", "cartao", "limites", "ajustes", "avisos", "bancos", "conectar", "web", "pagar"]
+                       "cartoes", "cartao", "limites", "ajustes", "avisos", "bancos", "conectar", "web", "pagar", "assinaturas", "fontes"]
         for s in screens {
             let app = launch(["-tela", s])
             XCTAssert(app.wait(for: .runningForeground, timeout: 20), s)
             Thread.sleep(forTimeInterval: 2)
             photo(app, s)
-            if ["hoje", "contas", "mes", "ajustes", "cartao", "parceiro", "preparar", "avisos"].contains(s) {
+            if ["hoje", "contas", "mes", "ajustes", "cartao", "parceiro", "preparar", "avisos", "assinaturas"].contains(s) {
                 app.swipeUp()
                 Thread.sleep(forTimeInterval: 0.8)
                 photo(app, s + "-2")
